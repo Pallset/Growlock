@@ -1,5 +1,5 @@
 --[[
-    PeexHubs | GrowLock v0.14   (untuk build Growlock.lua)
+    PeexHubs | GrowLock v0.16   (untuk build Growlock.lua)
 
     Command (prefix default "/"):
       /cd <jumlah> [lock]     Fast drop lock. Tanpa [lock] = pakai lock terpilih
@@ -58,6 +58,23 @@ local LOCKS = {
 -- UPDATE LOG
 ----------------------------------------------------------------------
 local UPDATE_LOG = {
+    {
+        version = "v0.16",
+        date = "2026-11-27",
+        notes = {
+            "Tile drop: ketik /set di posisi yang diinginkan untuk menandai tile drop (/set clear untuk menghapus).",
+            "Auto Farm: saat item terpilih sudah max, pemain jalan ke tile drop, drop, lalu kembali ke posisi farm dan lanjut otomatis.",
+        },
+    },
+    {
+        version = "v0.15",
+        date = "2026-11-27",
+        notes = {
+            "Auto Farm: mode serentak (bisa on/off). ON = semua tile di-place sekaligus dan semua tile di-break bersamaan tiap putaran, OFF = mode 1-1 lama.",
+            "Auto Farm: Auto Drop saat penuh. Pilih item dari inventory; saat jumlahnya mencapai batas (default 200) item itu di-drop otomatis supaya drop hasil farm tidak hilang. Bisa on/off.",
+            "Command: /afbatch on|off, /afdrop on|off, /afdropid <nama|id>, /afdropat <jumlah>.",
+        },
+    },
     {
         version = "v0.14",
         date = "2026-11-27",
@@ -151,6 +168,11 @@ local cfg = {
     farmId = 0,           -- id block yang di-farm
     farmDelay = 0.05,     -- jeda antar hit / place (detik, minimal 0.01)
     farmCollect = true,   -- ambil drop otomatis di area 5x5
+    farmBatch = true,     -- true = place/break semua tile serentak, false = satu per satu
+    farmDropOn = false,   -- auto drop item terpilih saat jumlahnya sudah mencapai batas
+    farmDropId = 0,       -- id item yang di-drop saat penuh
+    farmDropAt = 200,     -- batas jumlah (1-200) untuk memicu drop
+    farmDropSpot = {},    -- tile drop { x, y, world } diset lewat /set (kosong = drop di tempat)
     zoomOn = false,       -- zoom out besar
     zoomMin = 0.2,        -- batas zoom out (0.05 - 0.6, makin kecil makin jauh)
     punchOn = false,      -- long punch
@@ -196,6 +218,11 @@ local function LoadConfig()
     end
     cfg.farmDelay = math.max(0.01, tonumber(cfg.farmDelay) or 0.05)
     cfg.farmId = tonumber(cfg.farmId) or 0
+    cfg.farmDropId = math.max(0, math.floor(tonumber(cfg.farmDropId) or 0))
+    if type(cfg.farmDropSpot) ~= "table" then
+        cfg.farmDropSpot = {}
+    end
+    cfg.farmDropAt = math.clamp(math.floor(tonumber(cfg.farmDropAt) or 200), 1, 200)
     cfg.dirtId = math.max(0, math.floor(tonumber(cfg.dirtId) or 0))
     cfg.zoomMin = math.clamp(tonumber(cfg.zoomMin) or 0.2, 0.05, 0.6)
     cfg.punchRange = math.clamp(tonumber(cfg.punchRange) or 8, 3, 40)
@@ -2085,7 +2112,8 @@ local Farm = {
     token = 0,
     anchor = nil,
     status = "Mati",
-    stats = { cycles = 0, placed = 0, broken = 0, picked = 0, missed = 0 },
+    stats = { cycles = 0, placed = 0, broken = 0, picked = 0, missed = 0, dropped = 0 },
+    ignore = setmetatable({}, { __mode = "k" }),
     fns = {},
     fnWorld = nil,
 }
@@ -2442,7 +2470,7 @@ local function FarmTargets(world, tracker)
     end
     for _, drop in ipairs(list) do
         if type(drop) == "table" and type(drop.x) == "number" and type(drop.y) == "number"
-            and not drop.pending and not drop.display then
+            and not drop.pending and not drop.display and not Farm.ignore[drop] then
             local key = math.floor(drop.y) * world.w + math.floor(drop.x)
             local origin = tracker.origin[drop]
             if tracker.green[key] or (origin ~= nil and tracker.green[origin]) then
@@ -2651,6 +2679,107 @@ local function FarmCollect(world, anchor, alive, tracker)
     return picked, left
 end
 
+-- AUTO DROP SAAT PENUH: item terpilih di-drop begitu jumlahnya mencapai batas
+-- (slot inventory game maksimal 200). Pakai inventory.onDrop milik game, sama seperti
+-- fitur /cd. Drop yang barusan dibuat ditandai supaya Auto Collect tidak mengambilnya lagi.
+local function FarmMaybeDrop(world, alive)
+    local id = cfg.farmDropId
+    if not cfg.farmDropOn or type(id) ~= "number" or id <= 0 or dropBusy then
+        return false
+    end
+    local have = RealCount(id)
+    local limit = math.clamp(math.floor(tonumber(cfg.farmDropAt) or STACK_MAX), 1, STACK_MAX)
+    if have == nil or have < limit then
+        return false
+    end
+    local inv = FindInventory()
+    if not inv or type(inv.onDrop) ~= "function" then
+        return false
+    end
+
+    -- tile drop (diset lewat /set): jalan ke sana dulu, drop, lalu kembali ke posisi farm
+    local spot = cfg.farmDropSpot
+    local anchor = Farm.anchor
+    local useSpot = type(spot) == "table" and type(spot.x) == "number" and type(spot.y) == "number"
+        and spot.world == CurrentWorldName() and anchor ~= nil
+    local function GoTile(tx, ty)
+        local cx, cy = GetTile()
+        if cx == tx and cy == ty then
+            return
+        end
+        if not FarmWalkTo(world, tx, ty, alive) then
+            pcall(world.goTo, tx, ty) -- jalur tidak ketemu: pindah langsung
+            task.wait(0.3)
+        end
+        task.wait(0.1)
+    end
+
+    dropBusy = true
+    if useSpot then
+        Farm.status = "Ke tile drop"
+        GoTile(spot.x, spot.y)
+    end
+    local function Finish(result)
+        dropBusy = false
+        if useSpot and alive() then
+            Farm.status = "Kembali ke farm"
+            GoTile(anchor.x, anchor.y)
+        end
+        return result
+    end
+    if not alive() then
+        return Finish(false)
+    end
+
+    local okCan, canDrop = pcall(inv.canDrop)
+    if okCan and canDrop == false then
+        if os.clock() - (Farm.lastDropWarn or 0) > 10 then
+            Farm.lastDropWarn = os.clock()
+            Notify(useSpot and "Auto Drop: tile drop tidak bisa dipakai drop (set ulang dengan /set)."
+                or "Auto Drop: tidak bisa drop di posisi ini. Atur tile drop dengan /set.")
+        end
+        return Finish(false)
+    end
+
+    Farm.status = "Drop " .. (ItemName(id) or id)
+    local before = {}
+    local okL, list = pcall(world.dropList)
+    if okL and type(list) == "table" then
+        for _, d in ipairs(list) do
+            before[d] = true
+        end
+    end
+    local remaining = have
+    while remaining > 0 and alive() do
+        local wait = 0.34 - (os.clock() - lastDropAt)
+        if wait > 0 then
+            task.wait(wait)
+        end
+        local n = math.min(remaining, STACK_MAX)
+        lastDropAt = os.clock()
+        if not pcall(inv.onDrop, id, n) then
+            break
+        end
+        remaining -= n
+    end
+    task.wait(0.4)
+    local okL2, list2 = pcall(world.dropList)
+    if okL2 and type(list2) == "table" then
+        for _, d in ipairs(list2) do
+            if not before[d] then
+                Farm.ignore[d] = true
+            end
+        end
+    end
+    local after = RealCount(id)
+    local dropped = after and (have - after) or (have - remaining)
+    if dropped > 0 then
+        Farm.stats.dropped += dropped
+        Notify(string.format("Auto Drop: %d %s di-drop.", dropped, ItemName(id) or id))
+    end
+    return Finish(dropped > 0)
+end
+
 local function FarmCycle(token)
     local function alive()
         return Farm.token == token
@@ -2698,6 +2827,11 @@ local function FarmCycle(token)
     local placedAt = {}
     local outOfItem = false
     local left = RealCount(id)
+    local batch = cfg.farmBatch and true or false
+    if batch then
+        -- serentak: satu gerbang saja, semua tile dikirim dalam satu putaran
+        FarmGate(math.max(FARM_PLACE_MIN, delay))
+    end
     for _, cell in ipairs(cells) do
         if not alive() then
             return true
@@ -2710,7 +2844,9 @@ local function FarmCycle(token)
             if not FarmInRange(true, cell.x, cell.y) then
                 continue
             end
-            FarmGate(math.max(FARM_PLACE_MIN, delay))
+            if not batch then
+                FarmGate(math.max(FARM_PLACE_MIN, delay))
+            end
             if not alive() then
                 return true
             end
@@ -2740,6 +2876,47 @@ local function FarmCycle(token)
     local perPunch = FarmPunchPower()
     local needed = hits * 6
     local punchGap = math.max(FARM_PUNCH_MIN, delay)
+    if batch then
+        -- serentak: tiap putaran, SEMUA tile yang tersisa dipukul bersamaan (hit + act),
+        -- tile yang damage-nya penuh langsung dikirim id 0. Jeda minimal tetap dijaga
+        -- sekali per putaran, bukan per tile.
+        local pending, newest = {}, 0
+        for _, cell in ipairs(cells) do
+            if FarmTile(world, layer, cell.x, cell.y) == id then
+                table.insert(pending, { cell = cell, progress = 0 })
+                newest = math.max(newest, placedAt[cell.key] or 0)
+            end
+        end
+        local since = os.clock() - newest
+        if #pending > 0 and since < 0.32 then
+            task.wait(0.32 - since) -- game menolak pukulan ke tile yang baru di-place
+        end
+        local rounds = 0
+        while alive() and #pending > 0 and rounds < 400 do
+            rounds += 1
+            FarmGate(punchGap)
+            if not alive() then
+                return true
+            end
+            local nextPending = {}
+            for _, p in ipairs(pending) do
+                local c = p.cell
+                if FarmTile(world, layer, c.x, c.y) == id and FarmInRange(false, c.x, c.y) then
+                    pcall(others.sendHit, c.x, c.y)
+                    FarmAct(net, c.x, c.y)
+                    p.progress += perPunch
+                    if p.progress >= needed then
+                        FarmSetTile(net, world, layer, c.x, c.y, 0)
+                        Farm.stats.broken += 1
+                    else
+                        table.insert(nextPending, p)
+                    end
+                end
+            end
+            pending = nextPending
+        end
+        cells = {} -- mode 1-1 di bawah dilewati
+    end
     for _, cell in ipairs(cells) do
         if not alive() then
             return true
@@ -2776,9 +2953,19 @@ local function FarmCycle(token)
     end
 
     -- 3) COLLECT
+    if cfg.farmDropOn and alive() then
+        FarmMaybeDrop(world, alive) -- kosongkan slot dulu supaya hasil break muat
+    end
     if cfg.farmCollect and alive() then
         Farm.status = "Collect"
         local picked, left = FarmCollect(world, anchor, alive, tracker)
+        if cfg.farmDropOn and left.full > 0 and alive() and FarmMaybeDrop(world, alive) then
+            -- slot sempat penuh saat collect: ambil sisa drop setelah drop
+            Farm.status = "Collect"
+            local picked2
+            picked2, left = FarmCollect(world, anchor, alive, tracker)
+            picked += picked2
+        end
         Farm.stats.picked += picked
         Farm.stats.missed = left.total
         if left.total > 0 and os.clock() - (Farm.lastMissNotify or 0) > 5 then
@@ -2834,7 +3021,7 @@ function Farm.Start()
         facing = facing or 1,
         world = CurrentWorldName(),
     }
-    Farm.stats = { cycles = 0, placed = 0, broken = 0, picked = 0, missed = 0 }
+    Farm.stats = { cycles = 0, placed = 0, broken = 0, picked = 0, missed = 0, dropped = 0 }
     Farm.token += 1
     local token = Farm.token
     Farm.on = true
@@ -4166,7 +4353,7 @@ local function BuildSettingsPage(page)
             ui.gui:Destroy()
         end
     end, C.bad)
-    AddLabel(page, "PeexHubs | GrowLock v0.14. Command: " .. cfg.prefix .. "gt, " .. cfg.prefix .. "cd, "
+    AddLabel(page, "PeexHubs | GrowLock v0.16. Command: " .. cfg.prefix .. "gt, " .. cfg.prefix .. "cd, "
         .. cfg.prefix .. "ctp, " .. cfg.prefix .. "noclip, " .. cfg.prefix .. "god, " .. cfg.prefix .. "gstatus")
 end
 
@@ -4184,6 +4371,11 @@ local function BuildFarmPage(page)
         cfg.farmCollect = on
         SaveConfig()
     end)
+    AddToggle(page, "Mode serentak (semua tile sekaligus)", function() return cfg.farmBatch end, function(on)
+        cfg.farmBatch = on
+        SaveConfig()
+    end)
+    AddLabel(page, "ON: place ke semua tile sekaligus dan break semua tile bersamaan tiap putaran. OFF: satu per satu (mode lama).")
     AddInput(page, "Delay hit/place (detik)", cfg.farmDelay, "0.22", function(text, box)
         local value = tonumber(text)
         if not value then
@@ -4355,10 +4547,88 @@ local function BuildFarmPage(page)
         FillList()
     end, C.accent)
 
+    AddSection(page, "Auto Drop saat penuh")
+    AddToggle(page, "Auto Drop item terpilih", function() return cfg.farmDropOn end, function(on)
+        cfg.farmDropOn = on
+        SaveConfig()
+    end)
+    AddInput(page, "Drop saat jumlah >=", cfg.farmDropAt, "200", function(text, box)
+        local value = tonumber(text)
+        if not value then
+            box.Text = tostring(cfg.farmDropAt)
+            Notify("Isi angka 1 sampai 200.")
+            return
+        end
+        cfg.farmDropAt = math.clamp(math.floor(value), 1, 200)
+        box.Text = tostring(cfg.farmDropAt)
+        SaveConfig()
+    end)
+    local dropLabel = AddLabel(page, "", C.text, 11)
+    local dropBox = MakeBox(page)
+    local function PaintDrop()
+        local name = cfg.farmDropId > 0 and (ItemName(cfg.farmDropId) or ("Item " .. cfg.farmDropId)) or "belum dipilih"
+        dropLabel.Text = "Item yang di-drop: " .. name
+    end
+    local function FillDrop()
+        ClearBox(dropBox)
+        local items = Farm.Inventory()
+        if #items == 0 then
+            AddLabel(dropBox, "Inventory kosong atau belum terbaca (masuk world dulu).")
+            return
+        end
+        for _, item in ipairs(items) do
+            local button = AddButton(dropBox, string.format("%s  x%d", item.name, item.n), function()
+                cfg.farmDropId = item.id
+                SaveConfig()
+                PaintDrop()
+                FillDrop()
+            end, cfg.farmDropId == item.id and C.cardOn or C.card)
+            button.TextSize = 11
+        end
+    end
+    PaintDrop()
+    FillDrop()
+    AddButton(page, "Refresh daftar item drop", function()
+        PaintDrop()
+        FillDrop()
+    end, C.accent)
+    local spotLabel = AddLabel(page, "", C.text, 11)
+    local function PaintSpot()
+        local spot = cfg.farmDropSpot
+        if type(spot) == "table" and type(spot.x) == "number" then
+            spotLabel.Text = string.format("Tile drop: %d, %d (%s)", spot.x, spot.y, tostring(spot.world))
+        else
+            spotLabel.Text = "Tile drop: belum diset (drop di tempat)"
+        end
+    end
+    PaintSpot()
+    table.insert(ui.refreshers, PaintSpot)
+    AddButton(page, "Set tile drop di posisiku (/set)", function()
+        local x, y = GetTile()
+        local worldName = CurrentWorldName()
+        if not x or worldName == "" then
+            Notify("Masuk world dulu.")
+            return
+        end
+        cfg.farmDropSpot = { x = x, y = y, world = worldName }
+        SaveConfig()
+        PaintSpot()
+        Notify(string.format("Tile drop diset: %d, %d", x, y))
+    end, C.accent)
+    AddButton(page, "Hapus tile drop", function()
+        cfg.farmDropSpot = {}
+        SaveConfig()
+        PaintSpot()
+    end)
+    AddLabel(page, "Saat jumlah item terpilih mencapai batas (slot game maksimal 200), Auto Farm jalan ke tile drop, "
+        .. "drop item itu, lalu kembali dan lanjut farm. Tanpa tile drop, item di-drop di tempat farm. "
+        .. "Command: " .. cfg.prefix .. "set (di tile yang diinginkan), " .. cfg.prefix .. "set clear.")
+
     AddSection(page, "Status")
     local labels = AddRows(page, {
         { key = "status", label = "Status" },
         { key = "cycles", label = "Siklus" },
+        { key = "dropped", label = "Di-drop" },
         { key = "placed", label = "Place" },
         { key = "broken", label = "Break" },
         { key = "picked", label = "Collect" },
@@ -4367,6 +4637,7 @@ local function BuildFarmPage(page)
     local function PaintStats()
         labels.status.Text = Farm.status
         labels.cycles.Text = tostring(Farm.stats.cycles)
+        labels.dropped.Text = tostring(Farm.stats.dropped or 0)
         labels.placed.Text = tostring(Farm.stats.placed)
         labels.broken.Text = tostring(Farm.stats.broken)
         labels.picked.Text = tostring(Farm.stats.picked)
@@ -4999,7 +5270,7 @@ local function OpenWindow(tabId)
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(10, 0),
         Size = UDim2.new(1, -90, 1, 0),
-        Text = "PeexHubs | GrowLock v0.14",
+        Text = "PeexHubs | GrowLock v0.16",
         TextColor3 = Color3.new(1, 1, 1),
         Font = FONT,
         TextSize = 14,
@@ -5418,6 +5689,76 @@ local function HandleMessage(text)
         end
         return true
 
+    elseif command == "set" or command == "setdrop" then
+        local sub = args[1] and args[1]:lower() or ""
+        if sub == "clear" or sub == "hapus" or sub == "off" then
+            cfg.farmDropSpot = {}
+            SaveConfig()
+            Notify("Tile drop dihapus. Auto Drop akan drop di tempat.")
+        else
+            local x, y = GetTile()
+            local worldName = CurrentWorldName()
+            if not x or worldName == "" then
+                Notify("Masuk world dulu, lalu berdiri di tile drop dan ketik " .. prefix .. "set")
+            else
+                cfg.farmDropSpot = { x = x, y = y, world = worldName }
+                SaveConfig()
+                Notify(string.format("Tile drop diset: %d, %d. Saat item max, Auto Farm jalan ke sini, drop, lalu kembali.", x, y))
+            end
+        end
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
+    elseif command == "afbatch" then
+        if args[1] == nil then
+            cfg.farmBatch = not cfg.farmBatch
+        else
+            cfg.farmBatch = WantedState(args[1], cfg.farmBatch)
+        end
+        SaveConfig()
+        Notify("Auto Farm mode: " .. (cfg.farmBatch and "serentak (semua tile sekaligus)" or "1-1 (satu per satu)"))
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
+    elseif command == "afdrop" then
+        if args[1] == nil then
+            cfg.farmDropOn = not cfg.farmDropOn
+        else
+            cfg.farmDropOn = WantedState(args[1], cfg.farmDropOn)
+        end
+        SaveConfig()
+        Notify("Auto Drop saat penuh: " .. (cfg.farmDropOn and "ON" or "OFF"))
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
+    elseif command == "afdropid" then
+        local id = tonumber(rest) or FindItemIdByName(rest)
+        if id then
+            cfg.farmDropId = id
+            SaveConfig()
+            Notify("Item Auto Drop: " .. (ItemName(id) or id))
+        else
+            Notify("Item tidak ditemukan: " .. tostring(rest))
+        end
+        return true
+
+    elseif command == "afdropat" then
+        local value = tonumber(args[1])
+        if value then
+            cfg.farmDropAt = math.clamp(math.floor(value), 1, 200)
+            SaveConfig()
+            Notify("Auto Drop saat jumlah >= " .. cfg.farmDropAt)
+        else
+            Notify("Pakai: " .. prefix .. "afdropat <1-200>")
+        end
+        return true
+
     elseif command == "afid" then
         local query = rest
         local id = tonumber(query) or FindItemIdByName(query)
@@ -5526,7 +5867,7 @@ task.spawn(function()
 end)
 
 if FindInventory() or InWorld(FindWorld()) then
-    Notify("PeexHubs | GrowLock v0.14 aktif. Ketik " .. cfg.prefix .. "gt atau tekan tombol GT.")
+    Notify("PeexHubs | GrowLock v0.16 aktif. Ketik " .. cfg.prefix .. "gt atau tekan tombol GT.")
 else
     Notify("Aktif. Belum masuk world / inventory belum terbaca; ketik " .. cfg.prefix .. "gstatus untuk cek.")
 end
