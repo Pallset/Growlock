@@ -1,5 +1,5 @@
 --[[
-    PeexHubs | GrowLock v0.18   (untuk build Growlock.lua)
+    PeexHubs | GrowLock v0.25   (untuk build Growlock.lua)
 
     Command (prefix default "/"):
       /cd <jumlah> [lock]     Fast drop lock. Tanpa [lock] = pakai lock terpilih
@@ -15,6 +15,11 @@
       /log                    Buka tab Update Log
       /afid <nama|id>         Block yang di-farm
       /df [on|off]            Auto Dirt Farm (dig sampai bedrock, respawn, place dirt, tanam+panen seed)
+      /td [on|off]            T&D: ambil item pilihan dari tanah, drop di tile drop kalau sudah 200
+      /sett&d [clear]         Set tile drop T&D di posisi berdiri (hapus dengan clear)
+      /tdrender               Render world: daftar item di tanah beserta tile-nya
+      /tditem <nama|id>       Pilih / batal pilih item yang di-take (clear = kosongkan)
+      /fblock <nama|id|auto>  Block hasil panen yang dibuang saat penuh (auto = dari nama seed)
       /gstatus                Cek status world / posisi / kamera
       /gt                     Buka/tutup GUI
 
@@ -24,14 +29,24 @@
 
 local genv = (getgenv and getgenv()) or _G
 if genv.GrowlockToolsLoaded then
+    -- Sudah pernah berhasil dimuat di sesi ini (getgenv bertahan sampai rejoin/restart
+    -- executor). print() di sini TIDAK pernah disembunyikan oleh game, beda dengan
+    -- SetCore notification yang banyak game (termasuk ini) sengaja matikan, jadi
+    -- kalau baris ini yang jalan tapi tidak ada apa pun yang tampak selain print di
+    -- console, itu tandanya: rejoin dulu, baru jalankan scriptnya lagi.
+    print("[PeexHubs GrowLock] Sudah dimuat sebelumnya di sesi ini. Membuka GUI yang sudah ada (kalau tidak kelihatan apa-apa, REJOIN dulu lalu jalankan lagi).")
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "PeexHubs | GrowLock", Text = "Sudah aktif. Ketik /gt untuk panel.", Duration = 4,
         })
     end)
+    if type(genv.GrowlockToolsReopen) == "function" then
+        pcall(genv.GrowlockToolsReopen)
+    end
     return
 end
 genv.GrowlockToolsLoaded = true
+print("[PeexHubs GrowLock] Mulai memuat v0.25...")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -58,6 +73,72 @@ local LOCKS = {
 -- UPDATE LOG
 ----------------------------------------------------------------------
 local UPDATE_LOG = {
+    {
+        version = "v0.25",
+        date = "2026-11-30",
+        notes = {
+            "Fitur Factory dihapus (tab, command /factory /setseed /fseed /fblock, dan pengaturannya).",
+            "Fitur baru: T&D (Take & Drop), tab T&D. Render World mendeteksi semua item di tanah beserta tile-nya; pilih item yang mau di-take, karakter jalan ke tile itu dan collect, lalu kalau jumlahnya sudah 200 jalan ke tile drop (/sett&d), drop, dan kembali.",
+            "Command baru: /td [on|off], /sett&d [clear], /tdrender, /tditem <nama|id>.",
+        },
+    },
+    {
+        version = "v0.24",
+        date = "2026-11-30",
+        notes = {
+            "Fix Factory: karakter pergi ke tile stok seed padahal seed di inventory masih ada. Seed sekarang baru dianggap habis kalau terbaca 0 terus selama sekitar 0,6 detik (bukan sekali baca), dan Restock memeriksa ulang sebelum jalan ke tile stok.",
+            "Fix Factory: saat panen, drop SEED tidak diambil selama seed di inventory belum habis. Drop lain (block hasil panen) tetap di-collect setelah tiap pohon. Begitu seed habis, drop seed ikut diambil untuk tanam ulang.",
+        },
+    },
+    {
+        version = "v0.23",
+        date = "2026-11-30",
+        notes = {
+            "Fix Factory memaksa naik ke baris paling atas padahal pohon sudah habis. Penyebab: tahap tanam selalu mulai dari baris teratas, jadi setelah menyapu panen sampai bawah karakter naik jauh dulu. Sekarang tahap tanam memilih baris kosong TERDEKAT dari posisi karakter (jarak sama: lanjut ke arah yang dipilih), lalu baris terdekat berikutnya.",
+            "Kalau pohon sudah habis (atau belum ada yang matang), Factory langsung menanam seed di tile kosong yang belum ditanami, mulai dari yang paling dekat.",
+            "Urutan panen juga tidak lagi selalu mulai dari baris teratas: mulai dari baris pohon matang pertama pada atau setelah posisi karakter (searah), baris di arah sebaliknya dikerjakan terakhir.",
+        },
+    },
+    {
+        version = "v0.22",
+        date = "2026-11-30",
+        notes = {
+            "Factory: tanam ulang LANGSUNG. Begitu satu pohon dipanen dan di-collect, seed yang dipilih ditanam lagi di tile itu juga (dari tile di sebelahnya, searah sapuan), baru lanjut ke pohon berikutnya. Bisa dimatikan lewat saklar \"Tanam ulang langsung\" di tab Factory.",
+            "Kalau seed habis, tanam ulang dilewati dan sisa tile ditanam nanti lewat alur biasa (termasuk ambil seed dari tile stok).",
+            "Pohon yang baru ditanam ulang dicatat waktu tanamnya sendiri, jadi tidak dikira langsung matang dan tidak ikut dipanen sebelum waktunya.",
+            "Soal \"keliling world\": Render hanya memindai peta di memori (tidak berjalan). Yang membuat karakter keliling adalah tahap tanam setelah panen (jalan ke semua tile kosong dari atas ke bawah), jalan ke tile stok seed, dan jalan ke tempat buang block. Dengan tanam ulang langsung, tahap tanam itu jadi hampir tidak ada kerjaan.",
+        },
+    },
+    {
+        version = "v0.21",
+        date = "2026-11-30",
+        notes = {
+            "Factory sekarang bekerja dari ATAS ke BAWAH (panen dan tanam). Ada saklar \"Arah ke bawah\" di tab Factory kalau mau dibalik.",
+            "Panen satu-satu: jalan sampai berdiri tepat di tile pohon, panen pohon itu saja (tidak ada lagi panen serentak dari jauh), lalu langsung collect drop-nya sebelum pindah ke pohon berikutnya.",
+            "Satu baris diselesaikan sampai ujung pohon matang terakhir, baru turun ke baris berikutnya (zig-zag, kiri ke kanan lalu kanan ke kiri). Tidak lagi loncat ke baris atas di tengah jalan.",
+            "Collect hasil panen lebih cepat: tidak lagi menunggu lama dan tidak berjalan kembali ke posisi awal setelah tiap pohon. Sisa drop dikumpulkan di akhir satu putaran panen.",
+            "Block hasil panen mencapai 200: place 2 tile di depan lalu pecah sampai habis, baru lanjut panen sampai semua pohon matang selesai. Dicek sebelum tiap pohon dan sekali lagi di akhir putaran.",
+        },
+    },
+    {
+        version = "v0.20",
+        date = "2026-11-30",
+        notes = {
+            "Fitur baru: Factory (tab Factory, command /factory). Render world dulu: cari tile kosong yang terbuka (bisa dicapai dengan berjalan, tidak tertutup block, lantai solid) dan daftar pohon yang tumbuh.",
+            "Ada pohon matang: panen dari baris paling bawah naik ke atas. Tidak ada yang matang: tanam seed dari baris paling bawah sampai paling atas. Kalau ada pohon matang saat menanam, panen dulu dari bawah lalu lanjut menanam.",
+            "Seed dipilih dulu di tab Factory (atau /fseed). Kalau seed habis, Factory jalan ke tile stok seed (/setseed), mengambil seed, kembali ke posisi terakhir, lalu lanjut menanam.",
+            "Block hasil panen yang dipilih (otomatis dari nama seed, bisa diganti /fblock) yang sudah mencapai 200: place 2 tile di depan player lalu dipecah seperti Auto Farm sampai turun. Batas dan sisa block bisa diatur.",
+            "Gerak Factory berjalan 1 tile per langkah, jeda pukul minimal 0.22 dtk dan place minimal 0.2 dtk seperti game. Panen memakai paket tile + act yang sama dengan panen asli (tidak memukul pohon yang belum matang).",
+            "Tab di sisi kiri sekarang bisa digulir supaya semua tab tetap muat.",
+        },
+    },
+    {
+        version = "v0.19",
+        date = "2026-11-27",
+        notes = {
+            "FIX PENTING: script tidak bisa dijalankan sama sekali di sebagian executor (termasuk Delta) sejak v0.15. Penyebabnya satu statement 'continue' di kode place serentak Auto Farm — 'continue' itu fitur Luau yang belum tentu didukung semua executor, padahal satu kesalahan sintaks di manapun membuat SELURUH script gagal dimuat (bukan cuma bagian itu). Sudah diganti dengan struktur if/else biasa yang pasti kompatibel.",
+        },
+    },
     {
         version = "v0.18",
         date = "2026-11-27",
@@ -202,12 +283,9 @@ local cfg = {
     dirtPlace = true,     -- place dirt dari bawah ke atas setelah dig
     dirtSeed = true,      -- tanam & panen seed kalau dirt habis
     dirtCollect = true,   -- ambil drop otomatis
-    factoryTreeId = 0,       -- id seed/pohon yang ditanam & dipanen Factory
-    factoryBlockId = 0,      -- id item hasil panen yang diawasi untuk dibuang saat 200
-    factorySeedStock = {},   -- tile ambil seed kalau habis { x, y, world }
-    factorySeedDrop = {},    -- tile buang seed kalau sudah 200 { x, y, world }
-    factoryDelay = 0.22,     -- jeda break/place Factory (detik, min 0.03)
-    factoryCollect = true,   -- ambil drop hasil panen otomatis
+    tdItems = {},            -- id item yang di-take T&D
+    tdSpot = {},             -- tile drop T&D { x, y, world } (/sett&d)
+    tdAt = 200,              -- drop saat jumlah item >= ini (1-200)
     uiScale = 1,          -- skala GUI (0.6 - 1.6)
     winX = 0,             -- posisi window (offset dari tengah layar)
     winY = 0,
@@ -255,14 +333,12 @@ local function LoadConfig()
     cfg.punchRange = math.clamp(tonumber(cfg.punchRange) or 8, 3, 40)
     cfg.dirtSeedId = math.max(0, math.floor(tonumber(cfg.dirtSeedId) or 0))
     cfg.dirtSeedCount = math.clamp(math.floor(tonumber(cfg.dirtSeedCount) or 30), 1, 50)
-    cfg.factoryTreeId = math.max(0, math.floor(tonumber(cfg.factoryTreeId) or 0))
-    cfg.factoryBlockId = math.max(0, math.floor(tonumber(cfg.factoryBlockId) or 0))
-    cfg.factoryDelay = math.clamp(tonumber(cfg.factoryDelay) or 0.22, 0.03, 5)
-    if type(cfg.factorySeedStock) ~= "table" then
-        cfg.factorySeedStock = {}
+    cfg.tdAt = math.clamp(math.floor(tonumber(cfg.tdAt) or 200), 1, 200)
+    if type(cfg.tdItems) ~= "table" then
+        cfg.tdItems = {}
     end
-    if type(cfg.factorySeedDrop) ~= "table" then
-        cfg.factorySeedDrop = {}
+    if type(cfg.tdSpot) ~= "table" then
+        cfg.tdSpot = {}
     end
     cfg.dirtDelay = math.clamp(tonumber(cfg.dirtDelay) or 0.22, 0.01, 5)
     local gifts = {}
@@ -2142,7 +2218,8 @@ end)
 -- Area = kotak 5x5 dengan pusat di tile pemain saat Auto Farm dinyalakan.
 ----------------------------------------------------------------------
 local Dirt = { on = false, token = 0, status = "Mati", stats = { rows = 0, broken = 0, placed = 0, planted = 0, harvested = 0, picked = 0 } }
-local Factory = { on = false, token = 0, status = "Mati", stats = { planted = 0, harvested = 0, picked = 0, blockBurned = 0, seedDropped = 0, restocked = 0 } }
+
+local TD = { on = false, token = 0, status = "Mati", stats = { picked = 0, dropped = 0, tiles = 0 }, detected = nil }
 
 local Farm = {
     on = false,
@@ -2507,7 +2584,8 @@ local function FarmTargets(world, tracker)
     end
     for _, drop in ipairs(list) do
         if type(drop) == "table" and type(drop.x) == "number" and type(drop.y) == "number"
-            and not drop.pending and not drop.display and not Farm.ignore[drop] then
+            and not drop.pending and not drop.display and not Farm.ignore[drop]
+            and not (tracker.skipId ~= nil and drop.id == tracker.skipId) then
             local key = math.floor(drop.y) * world.w + math.floor(drop.x)
             local origin = tracker.origin[drop]
             if tracker.green[key] or (origin ~= nil and tracker.green[origin]) then
@@ -2608,16 +2686,23 @@ local function FarmWalkTo(world, tx, ty, alive)
 end
 
 -- Return: jumlah drop yang berhasil diambil, ringkasan sisa { total, full, blocked }
-local function FarmCollect(world, anchor, alive, tracker)
+-- opts.fast       : tunggu drop muncul lebih singkat (collect cepat per pohon)
+-- opts.noReturn   : jangan berjalan kembali ke anchor di akhir
+-- opts.keepTracker: jangan hentikan tracker (dipakai ulang untuk pohon berikutnya)
+local function FarmCollect(world, anchor, alive, tracker, opts)
+    opts = opts or {}
+    local waitMax = opts.fast and 0.6 or 0.8
+    local emptyAfter = opts.fast and 0.4 or 0.5
+    local stableNeed = opts.fast and 0.08 or 0.2
     -- tunggu drop muncul (server yang membuatnya) sampai jumlahnya stabil
     local started, last, stableSince = os.clock(), -1, os.clock()
-    while alive() and os.clock() - started < 0.8 do
+    while alive() and os.clock() - started < waitMax do
         local count = #FarmTargets(world, tracker)
         if count ~= last then
             last, stableSince = count, os.clock()
-        elseif count > 0 and os.clock() - stableSince >= 0.2 then
+        elseif count > 0 and os.clock() - stableSince >= stableNeed then
             break
-        elseif count == 0 and os.clock() - started >= 0.5 then
+        elseif count == 0 and os.clock() - started >= emptyAfter then
             break
         end
         task.wait(0.05)
@@ -2684,7 +2769,9 @@ local function FarmCollect(world, anchor, alive, tracker)
             end
         end
     end
-    tracker.stop = true
+    if not opts.keepTracker then
+        tracker.stop = true
+    end
 
     -- hasil + verifikasi akhir
     local picked = 0
@@ -2695,7 +2782,7 @@ local function FarmCollect(world, anchor, alive, tracker)
         end
     end
     local left = { total = 0, full = 0, blocked = 0 }
-    for _, drop in ipairs(FarmTargets(world, { green = tracker.green, origin = tracker.origin })) do
+    for _, drop in ipairs(FarmTargets(world, { green = tracker.green, origin = tracker.origin, skipId = tracker.skipId })) do
         left.total += 1
         if FarmBagFull(drop) then
             left.full += 1
@@ -2708,7 +2795,7 @@ local function FarmCollect(world, anchor, alive, tracker)
     end
 
     -- kembali ke posisi awal (berjalan, bukan loncat)
-    if moved and alive() then
+    if moved and alive() and not opts.noReturn then
         if not FarmWalkTo(world, anchor.x, anchor.y, alive) then
             pcall(world.goTo, anchor.x, anchor.y)
         end
@@ -3023,28 +3110,27 @@ local function FarmCycle(token)
                 outOfItem = true
                 break
             end
-            if not FarmInRange(true, cell.x, cell.y) then
-                continue
-            end
-            if not batch then
-                FarmGate(math.max(FARM_PLACE_MIN, delay))
-            end
-            if not alive() then
-                return true
-            end
-            if FarmSetTile(net, world, layer, cell.x, cell.y, id) then
-                local bag = FarmBag()
-                local removed = false
-                if bag and type(bag.remove) == "function" then
-                    removed = pcall(bag.remove, bag, id, 1)
+            if FarmInRange(true, cell.x, cell.y) then
+                if not batch then
+                    FarmGate(math.max(FARM_PLACE_MIN, delay))
                 end
-                if removed then
-                    left = RealCount(id)
-                elseif left then
-                    left -= 1
+                if not alive() then
+                    return true
                 end
-                placedAt[cell.key] = os.clock()
-                Farm.stats.placed += 1
+                if FarmSetTile(net, world, layer, cell.x, cell.y, id) then
+                    local bag = FarmBag()
+                    local removed = false
+                    if bag and type(bag.remove) == "function" then
+                        removed = pcall(bag.remove, bag, id, 1)
+                    end
+                    if removed then
+                        left = RealCount(id)
+                    elseif left then
+                        left -= 1
+                    end
+                    placedAt[cell.key] = os.clock()
+                    Farm.stats.placed += 1
+                end
             end
         end
     end
@@ -3189,8 +3275,8 @@ function Farm.Start()
     if Dirt.on then
         Dirt.Stop("Auto Farm dinyalakan")
     end
-    if Factory.on then
-        Factory.Stop("Auto Farm dinyalakan")
+    if TD.on then
+        TD.Stop("Auto Farm dinyalakan")
     end
     local world = FindWorld()
     if not InWorld(world) then
@@ -3896,8 +3982,8 @@ do
         if Farm.on then
             Farm.Stop("Auto Dirt Farm dinyalakan")
         end
-        if Factory.on then
-            Factory.Stop("Auto Dirt Farm dinyalakan")
+        if TD.on then
+            TD.Stop("Auto Dirt Farm dinyalakan")
         end
         Dirt.stats = { rows = 0, broken = 0, placed = 0, planted = 0, harvested = 0, picked = 0 }
         Dirt.token += 1
@@ -3930,367 +4016,291 @@ do
 end
 
 ----------------------------------------------------------------------
-----------------------------------------------------------------------
--- FACTORY: auto tanam dan panen pohon (berjalan di koridor yang sudah dibuat,
--- tidak menggali terowongan seperti Auto Dirt Farm)
---
--- Dipelajari dari Growlocks.lua:
---  * Seed & pohon memakai id yang SAMA: menanam = setTile fg id seed. Matang
---    saat waktuServer >= waktuTanam + item.grow (fungsi game: v_u_301).
---  * Waktu tanam tiap tile disimpan di tabel lokal (v_u_175) yang diisi lewat
---    event publik world.on("TileChanged", ...) setiap ada tile fg berubah jadi
---    item kind=="seed" — ini event BROADCAST untuk SEMUA pemain, jadi script
---    ikut memasang listener sendiri (world.on, API publik, aman dipasang
---    berkali-kali) untuk mencatat waktu tanam tiap tile secara real-time,
---    termasuk pohon yang bukan kita yang tanam.
---  * Pohon yang SUDAH ADA sebelum script menyalakan listener (dari sebelum
---    world dimuat ulang) tidak punya riwayat waktu tanam. Game sendiri
---    memperlakukan kasus ini dengan anggap "baru saja ditanam" kalau belum
---    ada datanya (lihat kode asli) — script meniru perlakuan yang sama,
---    jadi pohon lama seperti itu akan dianggap matang setelah grow time
---    berjalan SEJAK script mendeteksinya, bukan sejak ditanam sebenarnya.
---  * PANEN = setTile fg id 0 (sama seperti break, tapi kalau dipukul sebelum
---    matang tree-nya malah rusak/hilang, makanya panen hanya kalau sudah
---    matang menurut catatan di atas).
+-- T&D (TAKE & DROP)
+-- Memakai mekanik game yang sama dengan Auto Collect / Auto Drop di atas:
+--  * Drop ada di world.dropList() (id, n, x, y). Game mengambil drop HANYA kalau pemain
+--    berdiri di atasnya, jadi script berjalan ke tile drop lalu menunggu game mengambilnya.
+--  * Drop item dari inventory memakai inventory.onDrop(id, jumlah), maks 200 per slot.
 --
 -- Alur:
---  1) RENDER WORLD (scan baris demi baris dari bawah): kalau TIDAK ADA satupun
---     pohon yang sudah matang, mulai TANAM dari baris paling bawah naik ke atas,
---     mengisi semua tile kosong yang lantainya aman, sampai stok seed habis
---     (otomatis ambil lagi dari tile stok seed) atau mentok (tidak ada lagi
---     lantai yang bisa dipijak di atas).
---  2) Respawn, tunggu sampai tanaman yang baru ditanam matang.
---  3) RENDER WORLD lagi: panen semua pohon yang sudah matang. Begitu satu
---     tile dipanen dan masih ada stok seed, LANGSUNG tanam ulang di tile yang
---     sama (panen + tanam jalan bersamaan, terus-menerus).
---  4) Ambil drop hasil panen otomatis (Auto Collect).
---  5) Kalau item hasil panen (BLOCK) yang dipilih sudah mencapai 200: taruh
---     2 tile di depan player lalu langsung dipecah lagi berulang-ulang
---     (dipakai sebagai "tempat buang"/sink) sampai stoknya habis, baru
---     lanjut panen lagi. Drop hasil buang ini TIDAK diambil.
---  6) Kalau SEED di inventory sudah mencapai 200: jalan ke tile drop seed,
---     buang kelebihannya, lalu kembali dan lanjut.
+--  1) RENDER WORLD: scan semua drop di tanah, kelompokkan per item, catat tile mana saja
+--     yang berisi item itu (lihat tab T&D atau /tdrender). Pilih item yang mau di-take.
+--  2) TAKE: jalan ke tile terdekat yang berisi item pilihan, tunggu sampai game mengambil
+--     semua item pilihan di tile itu, render ulang, lanjut tile berikutnya.
+--  3) DROP: begitu jumlah salah satu item pilihan di inventory >= batas (200), jalan ke
+--     tile drop (/sett&d), drop semua item yang sudah penuh, lalu kembali dan lanjut take.
+--  Drop di sekitar tile drop dan drop yang baru dibuat sendiri diabaikan supaya tidak
+--  diambil lagi.
 ----------------------------------------------------------------------
-Factory.plantTime = {}
-Factory.hooked = false
-
-local function FactoryHook()
-    if Factory.hooked then
-        return
-    end
-    local world = FindWorld()
-    if not InWorld(world) or type(rawget(world, "on")) ~= "function" then
-        return
-    end
-    local ok = pcall(function()
-        world.on("TileChanged", function(layer, x, y, id)
-            if layer ~= "fg" or type(x) ~= "number" or type(y) ~= "number" then
-                return
-            end
-            local key = y * world.w + x
-            local db = GetItemDB()
-            local item = db and db[id]
-            if type(item) == "table" and item.kind == "seed" then
-                if not Factory.plantTime[key] then
-                    Factory.plantTime[key] = workspace:GetServerTimeNow()
-                end
-            else
-                Factory.plantTime[key] = nil
-            end
-        end)
-    end)
-    if ok then
-        Factory.hooked = true
-    end
-end
-
 do
-    local function FactorySolid(world, db, x, y)
-        local id = FarmTile(world, "fg", x, y)
-        if not id or id == 0 then
-            return false
-        end
-        local item = db[id]
-        return type(item) == "table" and (item.solid == true or item.platform == true)
-    end
-    local function FactoryStand(world, db, x, y)
-        return FarmPassable(world, x, y) and FactorySolid(world, db, x, y + 1)
-    end
-    local function FactorySegment(world, db, x, y)
-        local l, r = x, x
-        while FactoryStand(world, db, l - 1, y) do
-            l -= 1
-        end
-        while FactoryStand(world, db, r + 1, y) do
-            r += 1
-        end
-        return l, r
-    end
-    local function FactoryRipe(id, key, grow)
-        local t = Factory.plantTime[key]
-        if not t then
-            t = workspace:GetServerTimeNow()
-            Factory.plantTime[key] = t
-        end
-        return workspace:GetServerTimeNow() >= t + grow
-    end
+    local TD_SPOT_RADIUS = 2 -- drop dalam radius ini dari tile drop tidak diambil lagi
 
-    local function FactoryPlantAt(net, world, x, y, seedId, delay)
-        if FarmTile(world, "fg", x, y) ~= 0 or not FarmMayBuild(world, x, y) or not FarmInRange(true, x, y) then
-            return false
-        end
-        local left = RealCount(seedId)
-        if left ~= nil and left <= 0 then
-            return false
-        end
-        FarmGate(math.max(FARM_PLACE_MIN, delay))
-        if FarmSetTile(net, world, "fg", x, y, seedId) then
-            local bag = FarmBag()
-            if bag and type(bag.remove) == "function" then
-                pcall(bag.remove, bag, seedId, 1)
+    local function SelectedList()
+        local set, list = {}, {}
+        if type(cfg.tdItems) == "table" then
+            for _, id in ipairs(cfg.tdItems) do
+                if type(id) == "number" and id > 0 and id ~= 112 and not set[id] then
+                    set[id] = true
+                    table.insert(list, id)
+                end
             end
-            Factory.plantTime[y * world.w + x] = workspace:GetServerTimeNow()
-            Factory.stats.planted += 1
-            return true
         end
-        return false
+        return set, list
     end
 
-    local function FactoryHarvestAt(net, world, db, x, y, treeId, delay)
-        local key = y * world.w + x
-        if FarmTile(world, "fg", x, y) ~= treeId then
-            return false
+    local function Spot()
+        local spot = cfg.tdSpot
+        if type(spot) == "table" and type(spot.x) == "number" and type(spot.y) == "number"
+            and spot.world == CurrentWorldName() then
+            return spot
         end
-        local grow = (type(db[treeId]) == "table" and tonumber(db[treeId].grow)) or 0
-        if not FactoryRipe(treeId, key, grow) then
-            return false
-        end
-        if not FarmInRange(false, x, y) then
-            return false
-        end
-        FarmGate(math.max(FARM_PUNCH_MIN, delay))
-        if FarmSetTile(net, world, "fg", x, y, 0) then
-            Factory.plantTime[key] = nil
-            Factory.stats.harvested += 1
-            return true
-        end
-        return false
+        return nil
     end
 
-    -- Ambil seed dari tile stok (/fseedstock) kalau stok di inventory habis
-    local function FactoryRestockSeed(world, alive)
-        local spot = cfg.factorySeedStock
-        if type(spot) ~= "table" or type(spot.x) ~= "number" or spot.world ~= CurrentWorldName() then
-            Notify("Factory: seed habis dan tile stok seed belum diset (" .. cfg.prefix .. "fseedstock).")
-            return false
+    local function NearSpot(spot, tx, ty)
+        return spot ~= nil and math.abs(tx - spot.x) <= TD_SPOT_RADIUS and math.abs(ty - spot.y) <= TD_SPOT_RADIUS
+    end
+
+    local function ValidDrop(drop)
+        return type(drop) == "table" and type(drop.id) == "number" and type(drop.x) == "number"
+            and type(drop.y) == "number" and not drop.pending and not drop.display
+            and not Farm.ignore[drop]
+    end
+
+    TD.Spot = Spot
+    TD.SelectedList = function()
+        local _, list = SelectedList()
+        return list
+    end
+    TD.IsSelected = function(id)
+        local set = SelectedList()
+        return set[id] == true
+    end
+    TD.Toggle = function(id)
+        local _, list = SelectedList()
+        local out, found = {}, false
+        for _, value in ipairs(list) do
+            if value == id then
+                found = true
+            else
+                table.insert(out, value)
+            end
         end
-        local id = math.floor(tonumber(cfg.factoryTreeId) or 0)
-        local before = RealCount(id) or 0
-        Factory.status = "Ke tile stok seed"
-        FarmWalkTo(world, spot.x, spot.y, alive)
-        local RADIUS, deadline, gained = 2, os.clock() + 25, 0
-        while alive() and os.clock() < deadline do
-            local stops = {}
-            local okL, list = pcall(world.dropList)
-            if okL and type(list) == "table" then
-                for _, drop in ipairs(list) do
-                    if type(drop) == "table" and drop.id == id and type(drop.x) == "number"
-                        and not drop.pending and not drop.display and not Farm.ignore[drop]
-                        and math.abs(math.floor(drop.x) - spot.x) <= RADIUS
-                        and math.abs(math.floor(drop.y) - spot.y) <= RADIUS then
-                        local tx, ty = math.floor(drop.x), math.floor(drop.y)
-                        stops[ty * world.w + tx] = { x = tx, y = ty }
+        if not found then
+            table.insert(out, id)
+        end
+        cfg.tdItems = out
+        SaveConfig()
+        return not found
+    end
+    TD.Clear = function()
+        cfg.tdItems = {}
+        SaveConfig()
+    end
+
+    -- RENDER WORLD: item apa saja yang ada di tanah dan di tile mana
+    function TD.Render()
+        local world = FindWorld()
+        if not InWorld(world) then
+            return nil, "Belum masuk world"
+        end
+        local ok, list = pcall(world.dropList)
+        if not ok or type(list) ~= "table" then
+            return nil, "Daftar drop tidak terbaca"
+        end
+        local spot = Spot()
+        local byId, order = {}, {}
+        for _, drop in ipairs(list) do
+            if ValidDrop(drop) and drop.id ~= 112 then
+                local tx, ty = FarmDropTile(drop)
+                if not NearSpot(spot, tx, ty) then
+                    local entry = byId[drop.id]
+                    if not entry then
+                        entry = {
+                            id = drop.id,
+                            name = tostring(ItemName(drop.id) or ("Item " .. drop.id)),
+                            amount = 0,
+                            drops = 0,
+                            tiles = {},
+                            tileList = {},
+                        }
+                        byId[drop.id] = entry
+                        table.insert(order, entry)
+                    end
+                    local amount = (type(drop.n) == "number" and drop.n > 0) and drop.n or 1
+                    entry.amount += amount
+                    entry.drops += 1
+                    local key = ty * world.w + tx
+                    local tile = entry.tiles[key]
+                    if not tile then
+                        tile = { x = tx, y = ty, n = 0, key = key }
+                        entry.tiles[key] = tile
+                        table.insert(entry.tileList, tile)
+                    end
+                    tile.n += amount
+                end
+            end
+        end
+        table.sort(order, function(a, b)
+            return a.name < b.name
+        end)
+        for _, entry in ipairs(order) do
+            table.sort(entry.tileList, function(a, b)
+                if a.y ~= b.y then
+                    return a.y < b.y
+                end
+                return a.x < b.x
+            end)
+        end
+        TD.detected = { byId = byId, list = order, time = os.clock() }
+        return TD.detected
+    end
+
+    -- teks "(x,y)xN, ..." untuk satu item hasil render
+    function TD.TileText(entry, limit)
+        limit = limit or 8
+        local parts = {}
+        for index, tile in ipairs(entry.tileList) do
+            if index > limit then
+                table.insert(parts, string.format("+%d tile lagi", #entry.tileList - limit))
+                break
+            end
+            table.insert(parts, string.format("(%d,%d)x%d", tile.x, tile.y, tile.n))
+        end
+        return table.concat(parts, "  ")
+    end
+
+    -- tile yang masih berisi item pilihan (satu entri per tile)
+    local function SelectedStops(world, set, skipUntil, now)
+        local stops, order = {}, {}
+        local ok, list = pcall(world.dropList)
+        if not ok or type(list) ~= "table" then
+            return order
+        end
+        local spot = Spot()
+        for _, drop in ipairs(list) do
+            if ValidDrop(drop) and set[drop.id] then
+                local tx, ty = FarmDropTile(drop)
+                local key = ty * world.w + tx
+                if not NearSpot(spot, tx, ty) and (skipUntil[key] or 0) < now and not FarmBagFull(drop) then
+                    if not stops[key] then
+                        stops[key] = { x = tx, y = ty, key = key }
+                        table.insert(order, stops[key])
                     end
                 end
             end
-            local any = false
-            for _, stop in pairs(stops) do
-                any = true
-                FarmWalkTo(world, stop.x, stop.y, alive)
-                task.wait(0.3)
-            end
-            local now = RealCount(id)
-            if now ~= nil then
-                gained = now - before
-            end
-            if gained > 0 then
-                break
-            end
-            if not any then
-                task.wait(0.4)
-            end
         end
-        FarmWalkTo(world, spot.x, spot.y, alive)
-        if gained > 0 then
-            Factory.stats.restocked += gained
-            return true
-        end
-        Notify("Factory: tidak ada seed yang bisa diambil di tile stok.")
-        return false
+        return order
     end
 
-    -- Buang kelebihan seed (>=200) ke tile drop seed (/fseeddrop)
-    local function FactorySeedOverflow(world, alive)
-        local id = math.floor(tonumber(cfg.factoryTreeId) or 0)
-        local spot = cfg.factorySeedDrop
-        if type(spot) ~= "table" or type(spot.x) ~= "number" or spot.world ~= CurrentWorldName() then
-            return false
+    local function HereCount(world, set, tx, ty)
+        local here = 0
+        local ok, list = pcall(world.dropList)
+        if ok and type(list) == "table" then
+            for _, drop in ipairs(list) do
+                if ValidDrop(drop) and set[drop.id] then
+                    local dx, dy = FarmDropTile(drop)
+                    if dx == tx and dy == ty and not FarmBagFull(drop) then
+                        here += 1
+                    end
+                end
+            end
         end
-        local have = RealCount(id)
-        if have == nil or have < 200 then
-            return false
+        return here
+    end
+
+    -- item pilihan yang jumlahnya di inventory sudah mencapai batas drop
+    local function ReadyList(list)
+        local limit = math.clamp(math.floor(tonumber(cfg.tdAt) or STACK_MAX), 1, STACK_MAX)
+        local ready = {}
+        for _, id in ipairs(list) do
+            local have = RealCount(id)
+            if have ~= nil and have >= limit then
+                table.insert(ready, { id = id, have = have })
+            end
         end
+        return ready
+    end
+
+    -- jalan ke tile drop, drop semua item yang sudah penuh, kembali ke tempat semula
+    local function DropAtSpot(world, alive, ready)
         local inv = FindInventory()
         if not inv or type(inv.onDrop) ~= "function" then
-            return false
+            return 0, "Modul inventory game tidak ditemukan"
         end
-        Factory.status = "Buang seed berlebih"
-        FarmWalkTo(world, spot.x, spot.y, alive)
-        local okCan, canDrop = pcall(inv.canDrop)
-        if okCan and canDrop == false then
-            Notify("Factory: tile drop seed tidak bisa dipakai drop (set ulang " .. cfg.prefix .. "fseeddrop).")
-            return false
+        local spot = Spot()
+        if not spot then
+            return 0, "Tile drop belum diset di world ini (/sett&d)"
         end
-        local before = {}
-        local okL, list = pcall(world.dropList)
-        if okL and type(list) == "table" then
-            for _, d in ipairs(list) do
-                before[d] = true
-            end
-        end
-        local remaining = have
-        while remaining > 0 and alive() do
-            local n = math.min(remaining, 200)
-            if not pcall(inv.onDrop, id, n) then
-                break
-            end
-            remaining -= n
-            task.wait(0.34)
-        end
-        task.wait(0.4)
-        local okL2, list2 = pcall(world.dropList)
-        if okL2 and type(list2) == "table" then
-            for _, d in ipairs(list2) do
-                if not before[d] then
-                    Farm.ignore[d] = true
-                end
-            end
-        end
-        local after = RealCount(id)
-        local dropped = after and (have - after) or (have - remaining)
-        if dropped > 0 then
-            Factory.stats.seedDropped += dropped
-            Notify(string.format("Factory: %d seed di-drop.", dropped))
-        end
-        return dropped > 0
-    end
+        local backX, backY = GetTile()
+        dropBusy = true
+        TD.status = "Ke tile drop"
+        FarmGoTile(world, spot.x, spot.y, alive)
 
-    -- Item hasil panen (BLOCK) sudah 200: taruh 2 tile di depan, pecah lagi langsung
-    -- berulang-ulang sampai stoknya habis. Drop hasil buang ini TIDAK diambil.
-    local function FactoryBurnBlock(net, world, alive, delay)
-        local id = math.floor(tonumber(cfg.factoryBlockId) or 0)
-        if id <= 0 then
-            return
-        end
-        local have = RealCount(id)
-        if have == nil or have < 200 then
-            return
-        end
-        Factory.status = "Buang stok " .. (ItemName(id) or id)
-        local x, y, facing = GetGridState()
-        if not x then
-            return
-        end
-        local px, py = math.floor(x), math.floor(y - 0.475)
-        local dir = facing or 1
-        local spots = { { x = px + dir, y = py }, { x = px + dir * 2, y = py } }
-        local others = FarmOthers()
-        if not others then
-            return
-        end
-        local perPunch = FarmPunchPower()
-        local hits = FarmHits(id)
-        if not hits then
-            return
-        end
-        local needed = hits * 6
-        local safety = 0
-        while alive() and safety < 4000 do
-            safety += 1
-            local left = RealCount(id)
-            if left == nil or left <= 0 then
-                break
-            end
-            local placedAny = false
-            for _, spot in ipairs(spots) do
-                if not alive() then
-                    break
-                end
-                if FarmTile(world, "fg", spot.x, spot.y) == 0 and FarmMayBuild(world, spot.x, spot.y)
-                    and FarmInRange(true, spot.x, spot.y) then
-                    FarmGate(math.max(FARM_PLACE_MIN, delay))
-                    if FarmSetTile(net, world, "fg", spot.x, spot.y, id) then
-                        local bag = FarmBag()
-                        if bag and type(bag.remove) == "function" then
-                            pcall(bag.remove, bag, id, 1)
+        local total, failReason = 0, nil
+        if alive() then
+            local okCan, canDrop = pcall(inv.canDrop)
+            if okCan and canDrop == false then
+                failReason = "Tile drop tidak bisa dipakai untuk drop (set ulang dengan /sett&d)"
+            else
+                for _, entry in ipairs(ready) do
+                    if not alive() then
+                        break
+                    end
+                    local id = entry.id
+                    TD.status = "Drop " .. tostring(ItemName(id) or id)
+                    local before = {}
+                    local okL, listBefore = pcall(world.dropList)
+                    if okL and type(listBefore) == "table" then
+                        for _, d in ipairs(listBefore) do
+                            before[d] = true
                         end
-                        placedAny = true
-                        local progress = 0
-                        while alive() and FarmTile(world, "fg", spot.x, spot.y) == id do
-                            if not FarmInRange(false, spot.x, spot.y) then
-                                break
-                            end
-                            FarmGate(math.max(FARM_PUNCH_MIN, delay))
-                            pcall(others.sendHit, spot.x, spot.y)
-                            FarmAct(net, spot.x, spot.y)
-                            progress += perPunch
-                            if progress >= needed then
-                                FarmSetTile(net, world, "fg", spot.x, spot.y, 0)
-                                Factory.stats.blockBurned += 1
-                                local okL, list = pcall(world.dropList)
-                                if okL and type(list) == "table" then
-                                    for _, drop in ipairs(list) do
-                                        if type(drop) == "table" and math.floor(drop.x) == spot.x
-                                            and math.floor(drop.y) == spot.y then
-                                            Farm.ignore[drop] = true
-                                        end
-                                    end
-                                end
-                                break
+                    end
+                    local have = RealCount(id) or entry.have
+                    local remaining = have
+                    while remaining > 0 and alive() do
+                        local gap = 0.34 - (os.clock() - lastDropAt)
+                        if gap > 0 then
+                            task.wait(gap)
+                        end
+                        local n = math.min(remaining, STACK_MAX)
+                        lastDropAt = os.clock()
+                        if not pcall(inv.onDrop, id, n) then
+                            break
+                        end
+                        remaining -= n
+                    end
+                    task.wait(0.4)
+                    -- drop yang baru dibuat ditandai supaya tidak diambil lagi
+                    local okL2, listAfter = pcall(world.dropList)
+                    if okL2 and type(listAfter) == "table" then
+                        for _, d in ipairs(listAfter) do
+                            if not before[d] then
+                                Farm.ignore[d] = true
                             end
                         end
                     end
+                    local after = RealCount(id)
+                    local dropped = after and (have - after) or (have - remaining)
+                    if dropped > 0 then
+                        total += dropped
+                        TD.stats.dropped += dropped
+                        Notify(string.format("T&D: %d %s di-drop.", dropped, tostring(ItemName(id) or id)))
+                    end
                 end
             end
-            if not placedAny then
-                break -- kedua tile tertutup, hentikan supaya tidak looping percuma
-            end
         end
+        dropBusy = false
+        if alive() and backX then
+            TD.status = "Kembali"
+            FarmGoTile(world, backX, backY, alive)
+        end
+        return total, failReason
     end
 
-    local function FactoryCollectRow(world, alive, y)
-        if not cfg.factoryCollect or not alive() then
-            return
-        end
-        local cells = {}
-        for x = 0, world.w - 1 do
-            table.insert(cells, { x = x, y = y })
-        end
-        local tracker = FarmStartTracker(world, cells, alive)
-        local cx, cy = GetTile()
-        if not cx then
-            tracker.stop = true
-            return
-        end
-        Factory.status = "Collect baris " .. y
-        local picked = FarmCollect(world, { x = cx, y = cy }, alive, tracker)
-        Factory.stats.picked += picked
-        tracker.stop = true
-    end
-
-    local function RunFactory(token)
+    local function RunTD(token)
         local function alive()
-            return Factory.token == token
+            return TD.token == token
         end
         local world = FindWorld()
         if not InWorld(world) then
@@ -4300,250 +4310,162 @@ do
         local function stillHere()
             return alive() and CurrentWorldName() == worldName
         end
-        local net = FarmNet()
-        if not net then
-            return false, "Modul Net game tidak ditemukan"
-        end
-        local db = GetItemDB()
-        if not db then
-            return false, "ItemDB tidak ditemukan"
-        end
-        local treeId = math.floor(tonumber(cfg.factoryTreeId) or 0)
-        if treeId <= 0 or type(db[treeId]) ~= "table" or db[treeId].kind ~= "seed" then
-            return false, "Pilih pohon/seed yang valid dulu"
-        end
-        FactoryHook()
-        local function delay()
-            return math.max(0.03, tonumber(cfg.factoryDelay) or 0.22)
-        end
-        local grow = tonumber(db[treeId].grow) or 0
-        local W, H = world.w, world.h
 
-        local sx = GetGridState()
-        if not sx then
-            return false, "Posisi pemain tidak terbaca"
-        end
-
-        -- cek apakah SUDAH ADA pohon matang di manapun di sepanjang koridor
-        local function AnyReadyNow()
-            for y = H - 1, 0, -1 do
-                local cx = GetTile() or sx
-                local px = math.floor(cx)
-                if FactoryStand(world, db, px, y) then
-                    local l, r = FactorySegment(world, db, px, y)
-                    for x = l, r do
-                        if FarmTile(world, "fg", x, y) == treeId
-                            and FactoryRipe(treeId, y * W + x, grow) then
-                            return true
-                        end
+        local skipUntil = {}
+        local lastCount = {}
+        local dropFails = 0
+        local function CountPicked(list)
+            for _, id in ipairs(list) do
+                local now = RealCount(id)
+                local prev = lastCount[id]
+                if now ~= nil then
+                    if prev ~= nil and now > prev then
+                        TD.stats.picked += now - prev
                     end
+                    lastCount[id] = now
                 end
             end
-            return false
         end
 
-        if not AnyReadyNow() then
-            Factory.status = "Tanam dari bawah"
-            for y = H - 1, 0, -1 do
-                if not stillHere() then
-                    return true
-                end
-                local cx = GetTile() or sx
-                local px = math.floor(cx)
-                if not FactoryStand(world, db, px, y) then
-                    break -- mentok: baris ini tidak ada lantai yang bisa dipijak
-                end
-                local l, r = FactorySegment(world, db, px, y)
-                local c = l
-                while c <= r and stillHere() do
-                    FarmWalkTo(world, c, y, alive)
-                    local have = RealCount(treeId)
-                    if have ~= nil and have <= 0 then
-                        if not FactoryRestockSeed(world, alive) then
-                            Factory.status = "Stok seed habis"
-                            goto donePlanting
-                        end
-                        if not stillHere() then
-                            return true
-                        end
-                    end
-                    FactoryPlantAt(net, world, c, y, treeId, delay())
-                    c += 1
-                end
-            end
-            ::donePlanting::
-            if not stillHere() then
-                return true
-            end
-
-            Factory.status = "Respawn"
-            do
-                local bx, by = GetTile()
-                local fired = false
-                local api = FindApi()
-                if api and type(rawget(api, "respawn")) == "function" then
-                    fired = pcall(api.respawn)
-                end
-                if not fired then
-                    local _, die = GodFindDeath(world)
-                    if die then
-                        fired = pcall(die)
-                    end
-                end
-                local started = os.clock()
-                while alive() and os.clock() - started < 8 do
-                    task.wait(0.25)
-                    local cx, cy = GetTile()
-                    if cx and bx and (math.abs(cx - bx) + math.abs(cy - by)) >= 2 then
-                        break
-                    end
-                end
-                task.wait(0.5)
-            end
-            if not stillHere() then
-                return true
-            end
-
-            local latest = 0
-            for _, t in pairs(Factory.plantTime) do
-                latest = math.max(latest, t)
-            end
-            local readyAt = latest + grow
-            while stillHere() do
-                local remain = readyAt - workspace:GetServerTimeNow()
-                if remain <= 0 then
-                    break
-                end
-                Factory.status = string.format("Tunggu matang %d:%02d", remain // 60, math.floor(remain % 60))
-                task.wait(1)
-            end
-        end
-        if not stillHere() then
-            return true
-        end
-
-        ------------------------------------------------------------------
-        -- HARVEST + TANAM ULANG TERUS MENERUS
-        ------------------------------------------------------------------
-        Factory.status = "Harvest"
         while stillHere() do
-            FactoryBurnBlock(net, world, alive, delay())
-            if not stillHere() then
-                return true
+            local set, list = SelectedList()
+            if #list == 0 then
+                return false, "Belum ada item yang dipilih"
             end
-            FactorySeedOverflow(world, alive)
-            if not stillHere() then
-                return true
+            CountPicked(list)
+
+            -- DROP kalau ada item pilihan yang sudah penuh
+            local ready = ReadyList(list)
+            if #ready > 0 then
+                local dropped, why = DropAtSpot(world, stillHere, ready)
+                if why then
+                    return false, why
+                end
+                if dropped <= 0 then
+                    dropFails += 1
+                    if dropFails >= 3 then
+                        return false, "Drop gagal 3x berturut-turut"
+                    end
+                else
+                    dropFails = 0
+                end
+                for _, id in ipairs(list) do
+                    lastCount[id] = RealCount(id)
+                end
             end
 
-            local didSomething = false
-            for y = H - 1, 0, -1 do
-                if not stillHere() then
-                    return true
-                end
-                local cx = GetTile() or sx
-                local px = math.floor(cx)
-                if FactoryStand(world, db, px, y) then
-                    local l, r = FactorySegment(world, db, px, y)
-                    for x = l, r do
-                        if not stillHere() then
-                            return true
-                        end
-                        local id = FarmTile(world, "fg", x, y)
-                        if id == treeId then
-                            if FactoryRipe(treeId, y * W + x, grow) then
-                                FarmWalkTo(world, x, y, alive)
-                                if FactoryHarvestAt(net, world, db, x, y, treeId, delay()) then
-                                    didSomething = true
-                                    local have = RealCount(treeId)
-                                    if have == nil or have > 0 then
-                                        FactoryPlantAt(net, world, x, y, treeId, delay())
-                                    elseif FactoryRestockSeed(world, alive) and stillHere() then
-                                        FactoryPlantAt(net, world, x, y, treeId, delay())
-                                    end
-                                end
-                            end
-                        elseif id == 0 then
-                            local have = RealCount(treeId)
-                            if have ~= nil and have > 0 then
-                                FarmWalkTo(world, x, y, alive)
-                                if FactoryPlantAt(net, world, x, y, treeId, delay()) then
-                                    didSomething = true
-                                end
-                            end
+            -- RENDER + TAKE
+            if stillHere() then
+                TD.status = "Render world"
+                TD.Render()
+                local stops = SelectedStops(world, set, skipUntil, os.clock())
+                TD.stats.tiles = #stops
+                if #stops == 0 then
+                    TD.status = "Menunggu drop"
+                    task.wait(0.5)
+                else
+                    TD.status = "Ambil item"
+                    local cx, cy = GetTile()
+                    cx, cy = cx or stops[1].x, cy or stops[1].y
+                    local bestIndex, bestDist = 1, math.huge
+                    for i, stop in ipairs(stops) do
+                        local dist = math.abs(stop.x - cx) + math.abs(stop.y - cy)
+                        if dist < bestDist then
+                            bestIndex, bestDist = i, dist
                         end
                     end
-                    FactoryCollectRow(world, alive, y)
+                    local stop = stops[bestIndex]
+                    if FarmGoTile(world, stop.x, stop.y, stillHere) then
+                        -- tunggu sistem collect game mengambil semua item pilihan di tile ini
+                        local waited = os.clock()
+                        while stillHere() and os.clock() - waited < 1.5 do
+                            if HereCount(world, set, stop.x, stop.y) == 0 then
+                                break
+                            end
+                            task.wait(0.05)
+                        end
+                        if HereCount(world, set, stop.x, stop.y) > 0 then
+                            skipUntil[stop.key] = os.clock() + 20 -- belum terambil, coba lagi nanti
+                        end
+                    else
+                        skipUntil[stop.key] = os.clock() + 20 -- tidak terjangkau
+                    end
+                    CountPicked(list)
                 end
             end
-            if not didSomething then
-                Factory.status = "Menunggu pohon matang"
-                task.wait(1.5)
-            end
+            task.wait(0.05)
         end
         return true
     end
 
-    function Factory.Stop(reason)
-        local was = Factory.on
-        Factory.on = false
-        Factory.token += 1
-        Factory.status = reason or "Mati"
+    function TD.Stop(reason)
+        local was = TD.on
+        TD.on = false
+        TD.token += 1
+        dropBusy = false
+        TD.status = reason or "Mati"
         if was and reason then
-            Notify("Factory: " .. reason)
+            Notify("T&D: " .. reason)
         end
     end
 
-    function Factory.Start()
-        if Factory.on then
+    function TD.Start()
+        if TD.on then
             return true
         end
         local world = FindWorld()
         if not InWorld(world) then
-            Notify("Factory: masuk world dulu.")
+            Notify("Belum masuk world.")
             return false
         end
         if not GetGridState() then
-            Notify("Factory: posisi pemain tidak terbaca. " .. Diag())
+            Notify("Posisi pemain tidak terbaca. " .. Diag())
             return false
         end
-        local treeId = math.floor(tonumber(cfg.factoryTreeId) or 0)
-        if treeId <= 0 then
-            Notify("Factory: pilih pohon/seed dulu di tab Factory.")
+        local _, list = SelectedList()
+        if #list == 0 then
+            Notify("Pilih item yang mau di-take di tab T&D dulu (Render World, lalu tekan item).")
+            return false
+        end
+        if not Spot() then
+            Notify("Set tile drop dulu: berdiri di tile drop lalu ketik " .. cfg.prefix .. "sett&d")
             return false
         end
         if Farm.on then
-            Farm.Stop("Factory dinyalakan")
+            Farm.Stop("T&D dinyalakan")
         end
         if Dirt.on then
-            Dirt.Stop("Factory dinyalakan")
+            Dirt.Stop("T&D dinyalakan")
         end
-        Factory.stats = { planted = 0, harvested = 0, picked = 0, blockBurned = 0, seedDropped = 0, restocked = 0 }
-        Factory.token += 1
-        local token = Factory.token
-        Factory.on = true
-        Factory.status = "Mulai"
+        TD.stats = { picked = 0, dropped = 0, tiles = 0 }
+        TD.token += 1
+        local token = TD.token
+        TD.on = true
+        TD.status = "Mulai"
         task.spawn(function()
-            local okRun, ok, reason = pcall(RunFactory, token)
-            if Factory.token ~= token then
+            local okRun, ok, reason = pcall(RunTD, token)
+            if TD.token ~= token then
                 return
             end
-            Factory.on = false
+            TD.on = false
+            dropBusy = false
             if not okRun then
-                Factory.status = "Error"
-                Notify("Factory error: " .. tostring(ok))
+                TD.status = "Error"
+                Notify("T&D error: " .. tostring(ok))
             elseif not ok then
-                Factory.status = reason or "Berhenti"
-                Notify("Factory: " .. tostring(reason or "berhenti"))
+                TD.status = reason or "Berhenti"
+                Notify("T&D: " .. tostring(reason or "berhenti"))
             else
-                Factory.status = "Mati"
+                TD.status = "Mati"
+                Notify(string.format("T&D berhenti: %d diambil, %d di-drop.", TD.stats.picked, TD.stats.dropped))
             end
         end)
-        Notify("Factory aktif.")
+        Notify("T&D aktif.")
         return true
     end
 end
 
+----------------------------------------------------------------------
 -- GUI
 ----------------------------------------------------------------------
 local C = {
@@ -5161,7 +5083,7 @@ local function BuildSettingsPage(page)
             ui.gui:Destroy()
         end
     end, C.bad)
-    AddLabel(page, "PeexHubs | GrowLock v0.18. Command: " .. cfg.prefix .. "gt, " .. cfg.prefix .. "cd, "
+    AddLabel(page, "PeexHubs | GrowLock v0.25. Command: " .. cfg.prefix .. "gt, " .. cfg.prefix .. "cd, "
         .. cfg.prefix .. "ctp, " .. cfg.prefix .. "noclip, " .. cfg.prefix .. "god, " .. cfg.prefix .. "gstatus")
 end
 
@@ -6028,204 +5950,187 @@ local function BuildDirtPage(page)
         .. "Command: " .. cfg.prefix .. "df on/off")
 end
 
--- Halaman: Factory --------------------------------------------------------
-local function BuildFactoryPage(page)
-    AddSection(page, "Factory (auto tanam & panen)")
-    AddToggle(page, "Factory", function() return Factory.on end, function(on)
+local function BuildTDPage(page)
+    AddSection(page, "T&D (Take & Drop)")
+    AddToggle(page, "T&D (ambil lalu drop)", function() return TD.on end, function(on)
         if on then
-            Factory.Start()
+            TD.Start()
         else
-            Factory.Stop("Dimatikan")
+            TD.Stop("Dimatikan")
         end
     end)
-    AddToggle(page, "Auto Collect", function() return cfg.factoryCollect end, function(on)
-        cfg.factoryCollect = on
-        SaveConfig()
-    end)
-    AddInput(page, "Delay break/place (dtk, min 0.03)", cfg.factoryDelay, "0.22", function(text, box)
-        local value = tonumber(text)
-        if not value then
-            box.Text = tostring(cfg.factoryDelay)
-            Notify("Isi angka, minimal 0.03.")
+
+    -- 1) render world + pilih item
+    AddSection(page, "1. Render world, pilih item")
+    local summary = AddLabel(page, "Belum di-render. Tekan Render World.", C.text, 11)
+    local box = MakeBox(page)
+    local Paint
+    Paint = function()
+        ClearBox(box)
+        local det = TD.detected
+        if not det then
+            summary.Text = "Belum di-render. Tekan Render World."
             return
         end
-        cfg.factoryDelay = math.clamp(value, 0.03, 5)
-        box.Text = tostring(cfg.factoryDelay)
-        SaveConfig()
-    end)
-    AddLabel(page, "Game membatasi pukulan minimal 0.22 dtk dan place minimal 0.2 dtk; delay di bawah itu otomatis dinaikkan.")
-
-    AddSection(page, "Pohon / seed yang di-auto")
-    local treeLabel = AddLabel(page, "", C.text, 11)
-    local treeBox = MakeBox(page)
-    local function PaintTree()
-        local name = cfg.factoryTreeId > 0 and (ItemName(cfg.factoryTreeId) or ("Item " .. cfg.factoryTreeId)) or "belum dipilih"
-        treeLabel.Text = "Pohon terpilih: " .. name
-    end
-    local function FillTree()
-        ClearBox(treeBox)
-        local items = Farm.Inventory()
-        local any = false
-        for _, item in ipairs(items) do
-            local db = GetItemDB()
-            local info = db and db[item.id]
-            if type(info) == "table" and info.kind == "seed" then
-                any = true
-                local button = AddButton(treeBox, string.format("%s  x%d", item.name, item.n), function()
-                    cfg.factoryTreeId = item.id
-                    SaveConfig()
-                    PaintTree()
-                    FillTree()
-                end, cfg.factoryTreeId == item.id and C.cardOn or C.card)
-                button.TextSize = 11
+        if #det.list == 0 then
+            summary.Text = "Render: tidak ada item di tanah."
+            AddLabel(box, "World bersih, tidak ada drop yang bisa diambil.")
+            return
+        end
+        local tiles = 0
+        for _, entry in ipairs(det.list) do
+            tiles += #entry.tileList
+        end
+        summary.Text = string.format("Render: %d jenis item di %d tile. Tekan item untuk pilih / batal.", #det.list, tiles)
+        for _, entry in ipairs(det.list) do
+            local picked = TD.IsSelected(entry.id)
+            local button = AddButton(box, string.format("%s %s  x%d  (%d tile)",
+                picked and "[x]" or "[ ]", entry.name, entry.amount, #entry.tileList), function()
+                TD.Toggle(entry.id)
+                Paint()
+            end, picked and C.cardOn or C.card)
+            button.TextSize = 11
+            if picked then
+                AddLabel(box, "    Tile: " .. TD.TileText(entry), C.text, 10)
             end
         end
-        if not any then
-            AddLabel(treeBox, "Tidak ada seed di inventory (punya minimal 1 untuk bisa dipilih).")
-        end
     end
-    PaintTree()
-    FillTree()
-    AddButton(page, "Refresh daftar seed", function()
-        PaintTree()
-        FillTree()
+    AddButton(page, "Render World (deteksi item & tile)", function()
+        local det, reason = TD.Render()
+        if not det then
+            Notify("Render gagal: " .. tostring(reason))
+        end
+        Paint()
     end, C.accent)
+    Paint()
 
-    AddSection(page, "Tile stok & buang seed")
-    local seedStockLabel = AddLabel(page, "", C.text, 11)
-    local function PaintSeedStock()
-        local spot = cfg.factorySeedStock
-        if type(spot) == "table" and type(spot.x) == "number" then
-            seedStockLabel.Text = string.format("Tile stok seed: %d, %d (%s)", spot.x, spot.y, tostring(spot.world))
+    -- 2) item terpilih
+    AddSection(page, "2. Item yang di-take")
+    local selLabel = AddLabel(page, "", C.text, 11)
+    local function PaintSelected()
+        local list = TD.SelectedList()
+        if #list == 0 then
+            selLabel.Text = "Belum ada item dipilih."
+            return
+        end
+        local lines = {}
+        for _, id in ipairs(list) do
+            local have = RealCount(id)
+            local entry = TD.detected and TD.detected.byId[id]
+            table.insert(lines, string.format("%s | punya %s | di world: %s",
+                tostring(ItemName(id) or ("Item " .. id)),
+                have ~= nil and tostring(have) or "?",
+                entry and (tostring(#entry.tileList) .. " tile") or "-"))
+        end
+        selLabel.Text = table.concat(lines, "\n")
+    end
+    PaintSelected()
+    table.insert(ui.refreshers, PaintSelected)
+    AddInput(page, "Tambah item (nama / ID)", "", "dirt", function(text, box2)
+        local query = Trim(text)
+        local id = tonumber(query) or (query ~= "" and FindItemIdByName(query)) or nil
+        if id and id ~= 112 then
+            local on = TD.Toggle(id)
+            Notify((on and "T&D ditambah: " or "T&D dibuang: ") .. tostring(ItemName(id) or id))
+            PaintSelected()
+            Paint()
         else
-            seedStockLabel.Text = "Tile stok seed: belum diset (seed habis = Factory berhenti)"
+            Notify("Item tidak ditemukan: " .. query)
+        end
+        box2.Text = ""
+    end)
+    AddButton(page, "Kosongkan pilihan item", function()
+        TD.Clear()
+        PaintSelected()
+        Paint()
+    end)
+
+    -- 3) tile drop
+    AddSection(page, "3. Tile drop (/sett&d)")
+    local spotLabel = AddLabel(page, "", C.text, 11)
+    local function PaintSpot()
+        local spot = cfg.tdSpot
+        if type(spot) == "table" and type(spot.x) == "number" then
+            spotLabel.Text = string.format("Tile drop: %d, %d (%s)", spot.x, spot.y, tostring(spot.world))
+        else
+            spotLabel.Text = "Tile drop: belum diset (wajib sebelum T&D dinyalakan)"
         end
     end
-    PaintSeedStock()
-    table.insert(ui.refreshers, PaintSeedStock)
-    AddButton(page, "Set tile stok seed di posisiku (/fseedstock)", function()
+    PaintSpot()
+    table.insert(ui.refreshers, PaintSpot)
+    AddButton(page, "Set tile drop di posisiku (/sett&d)", function()
         local x, y = GetTile()
         local worldName = CurrentWorldName()
         if not x or worldName == "" then
             Notify("Masuk world dulu.")
             return
         end
-        cfg.factorySeedStock = { x = x, y = y, world = worldName }
+        cfg.tdSpot = { x = x, y = y, world = worldName }
         SaveConfig()
-        PaintSeedStock()
-        Notify(string.format("Tile stok seed diset: %d, %d", x, y))
+        PaintSpot()
+        Notify(string.format("Tile drop T&D diset: %d, %d", x, y))
     end, C.accent)
-    AddButton(page, "Hapus tile stok seed", function()
-        cfg.factorySeedStock = {}
+    AddButton(page, "Hapus tile drop", function()
+        cfg.tdSpot = {}
         SaveConfig()
-        PaintSeedStock()
+        PaintSpot()
     end)
 
-    local seedDropLabel = AddLabel(page, "", C.text, 11)
-    local function PaintSeedDrop()
-        local spot = cfg.factorySeedDrop
-        if type(spot) == "table" and type(spot.x) == "number" then
-            seedDropLabel.Text = string.format("Tile buang seed: %d, %d (%s)", spot.x, spot.y, tostring(spot.world))
-        else
-            seedDropLabel.Text = "Tile buang seed: belum diset (seed kelebihan tidak dibuang)"
-        end
-    end
-    PaintSeedDrop()
-    table.insert(ui.refreshers, PaintSeedDrop)
-    AddButton(page, "Set tile buang seed di posisiku (/fseeddrop)", function()
-        local x, y = GetTile()
-        local worldName = CurrentWorldName()
-        if not x or worldName == "" then
-            Notify("Masuk world dulu.")
+    AddSection(page, "Pengaturan")
+    AddInput(page, "Drop saat jumlah >=", cfg.tdAt, "200", function(text, box2)
+        local value = tonumber(text)
+        if not value then
+            box2.Text = tostring(cfg.tdAt)
+            Notify("Isi angka 1 sampai 200.")
             return
         end
-        cfg.factorySeedDrop = { x = x, y = y, world = worldName }
+        cfg.tdAt = math.clamp(math.floor(value), 1, 200)
+        box2.Text = tostring(cfg.tdAt)
         SaveConfig()
-        PaintSeedDrop()
-        Notify(string.format("Tile buang seed diset: %d, %d", x, y))
-    end, C.accent)
-    AddButton(page, "Hapus tile buang seed", function()
-        cfg.factorySeedDrop = {}
-        SaveConfig()
-        PaintSeedDrop()
     end)
-    AddLabel(page, "Kalau seed habis, Factory jalan ke tile stok, mengambil seed di sekitarnya, lalu kembali dan lanjut. "
-        .. "Kalau seed di inventory sudah 200, Factory jalan ke tile buang, buang kelebihannya, lalu kembali.")
-
-    AddSection(page, "Buang stok hasil panen (BLOCK)")
-    local blockLabel = AddLabel(page, "", C.text, 11)
-    local blockBox = MakeBox(page)
-    local function PaintBlock()
-        local name = cfg.factoryBlockId > 0 and (ItemName(cfg.factoryBlockId) or ("Item " .. cfg.factoryBlockId)) or "belum dipilih"
-        blockLabel.Text = "Item hasil panen terpilih: " .. name
-    end
-    local function FillBlock()
-        ClearBox(blockBox)
-        local items = Farm.Inventory()
-        if #items == 0 then
-            AddLabel(blockBox, "Inventory kosong atau belum terbaca (masuk world dulu).")
-            return
-        end
-        for _, item in ipairs(items) do
-            local button = AddButton(blockBox, string.format("%s  x%d", item.name, item.n), function()
-                cfg.factoryBlockId = item.id
-                SaveConfig()
-                PaintBlock()
-                FillBlock()
-            end, cfg.factoryBlockId == item.id and C.cardOn or C.card)
-            button.TextSize = 11
-        end
-    end
-    PaintBlock()
-    FillBlock()
-    AddButton(page, "Refresh daftar item", function()
-        PaintBlock()
-        FillBlock()
-    end, C.accent)
-    AddLabel(page, "Kalau item hasil panen yang dipilih sudah 200 di inventory, Factory menaruh 2 tile di depan player lalu "
-        .. "langsung memecahnya lagi berulang-ulang (dipakai sebagai tempat buang) sampai stoknya habis, baru lanjut panen. "
-        .. "Drop hasil buang ini tidak diambil.")
 
     AddSection(page, "Status")
     local labels = AddRows(page, {
         { key = "status", label = "Status" },
-        { key = "planted", label = "Ditanam" },
-        { key = "harvested", label = "Dipanen" },
-        { key = "picked", label = "Collect" },
-        { key = "restocked", label = "Restock seed" },
-        { key = "seedDropped", label = "Seed dibuang" },
-        { key = "blockBurned", label = "Block dibuang" },
+        { key = "tiles", label = "Tile berisi item" },
+        { key = "picked", label = "Diambil" },
+        { key = "dropped", label = "Di-drop" },
     })
     local function PaintStats()
-        local st = Factory.stats
-        labels.status.Text = Factory.status
-        labels.planted.Text = tostring(st.planted)
-        labels.harvested.Text = tostring(st.harvested)
+        local st = TD.stats
+        labels.status.Text = TD.status
+        labels.tiles.Text = tostring(st.tiles)
         labels.picked.Text = tostring(st.picked)
-        labels.restocked.Text = tostring(st.restocked)
-        labels.seedDropped.Text = tostring(st.seedDropped)
-        labels.blockBurned.Text = tostring(st.blockBurned)
+        labels.dropped.Text = tostring(st.dropped)
     end
     PaintStats()
     table.insert(ui.refreshers, PaintStats)
     task.spawn(function()
+        local tick = 0
         while labels.status.Parent do
             task.wait(0.5)
+            tick += 1
             if page.Visible then
                 pcall(PaintStats)
+                if TD.on and tick % 4 == 0 then
+                    pcall(Paint)
+                    pcall(PaintSelected)
+                end
             end
         end
     end)
-    AddLabel(page, "Berdiri di koridor yang sudah ada lantai (tidak bolong) sebelum menyalakan. Command: "
-        .. cfg.prefix .. "factory on/off, " .. cfg.prefix .. "ftree <nama|id>, " .. cfg.prefix .. "fblock <nama|id>, "
-        .. cfg.prefix .. "fseedstock [clear], " .. cfg.prefix .. "fseeddrop [clear].")
+    AddLabel(page, "Cara pakai: Render World, tekan item yang mau di-take, berdiri di tile drop lalu /sett&d, "
+        .. "nyalakan T&D. Karakter jalan ke tile berisi item pilihan, tunggu game mengambilnya, dan kalau "
+        .. "jumlahnya sudah 200 jalan ke tile drop, drop, lalu kembali. "
+        .. "Command: " .. cfg.prefix .. "td on/off, " .. cfg.prefix .. "sett&d, " .. cfg.prefix .. "tdrender, "
+        .. cfg.prefix .. "tditem <nama/id>")
 end
 
 local TABS = {
     { id = "move", label = "Fitur", build = BuildMovePage },
     { id = "farm", label = "Farm", build = BuildFarmPage },
     { id = "dirt", label = "Dirt", build = BuildDirtPage },
-    { id = "factory", label = "Factory", build = BuildFactoryPage },
+    { id = "td", label = "T&D", build = BuildTDPage },
     { id = "visual", label = "Visual", build = BuildVisualPage },
     { id = "identity", label = "Nama", build = BuildIdentityPage },
     { id = "drop", label = "Drop", build = BuildDropPage },
@@ -6307,7 +6212,7 @@ local function OpenWindow(tabId)
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(10, 0),
         Size = UDim2.new(1, -90, 1, 0),
-        Text = "PeexHubs | GrowLock v0.18",
+        Text = "PeexHubs | GrowLock v0.25",
         TextColor3 = Color3.new(1, 1, 1),
         Font = FONT,
         TextSize = 14,
@@ -6383,10 +6288,14 @@ local function OpenWindow(tabId)
     end)
 
     -- tab di sisi kiri (layout landscape)
-    local tabBar = New("Frame", {
+    local tabBar = New("ScrollingFrame", {
         Position = UDim2.fromOffset(6, 34),
         Size = UDim2.new(0, 78, 1, -40),
         BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 0,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
     }, window)
     New("UIListLayout", {
         FillDirection = Enum.FillDirection.Vertical,
@@ -6450,6 +6359,7 @@ local function ToggleWindow()
         OpenWindow()
     end
 end
+genv.GrowlockToolsReopen = ToggleWindow
 
 local function BuildLauncher()
     local button = New("TextButton", {
@@ -6748,90 +6658,6 @@ local function HandleMessage(text)
         end
         return true
 
-    elseif command == "factory" then
-        local want = WantedState(args[1], Factory.on)
-        if want then
-            Factory.Start()
-        else
-            Factory.Stop("Dimatikan")
-        end
-        for _, refresh in ipairs(ui.refreshers) do
-            pcall(refresh)
-        end
-        return true
-
-    elseif command == "ftree" then
-        local id = tonumber(rest) or FindItemIdByName(rest)
-        if id then
-            cfg.factoryTreeId = id
-            SaveConfig()
-            Notify("Pohon/seed Factory: " .. (ItemName(id) or id))
-        else
-            Notify("Item tidak ditemukan: " .. tostring(rest))
-        end
-        for _, refresh in ipairs(ui.refreshers) do
-            pcall(refresh)
-        end
-        return true
-
-    elseif command == "fblock" then
-        local id = tonumber(rest) or FindItemIdByName(rest)
-        if id then
-            cfg.factoryBlockId = id
-            SaveConfig()
-            Notify("Item buang (panen) Factory: " .. (ItemName(id) or id))
-        else
-            Notify("Item tidak ditemukan: " .. tostring(rest))
-        end
-        for _, refresh in ipairs(ui.refreshers) do
-            pcall(refresh)
-        end
-        return true
-
-    elseif command == "fseedstock" then
-        local sub = args[1] and args[1]:lower() or ""
-        if sub == "clear" or sub == "hapus" or sub == "off" then
-            cfg.factorySeedStock = {}
-            SaveConfig()
-            Notify("Tile stok seed dihapus.")
-        else
-            local x, y = GetTile()
-            local worldName = CurrentWorldName()
-            if not x or worldName == "" then
-                Notify("Masuk world dulu, lalu berdiri di tile stok seed dan ketik " .. prefix .. "fseedstock")
-            else
-                cfg.factorySeedStock = { x = x, y = y, world = worldName }
-                SaveConfig()
-                Notify(string.format("Tile stok seed diset: %d, %d", x, y))
-            end
-        end
-        for _, refresh in ipairs(ui.refreshers) do
-            pcall(refresh)
-        end
-        return true
-
-    elseif command == "fseeddrop" then
-        local sub = args[1] and args[1]:lower() or ""
-        if sub == "clear" or sub == "hapus" or sub == "off" then
-            cfg.factorySeedDrop = {}
-            SaveConfig()
-            Notify("Tile buang seed dihapus.")
-        else
-            local x, y = GetTile()
-            local worldName = CurrentWorldName()
-            if not x or worldName == "" then
-                Notify("Masuk world dulu, lalu berdiri di tile buang seed dan ketik " .. prefix .. "fseeddrop")
-            else
-                cfg.factorySeedDrop = { x = x, y = y, world = worldName }
-                SaveConfig()
-                Notify(string.format("Tile buang seed diset: %d, %d", x, y))
-            end
-        end
-        for _, refresh in ipairs(ui.refreshers) do
-            pcall(refresh)
-        end
-        return true
-
     elseif command == "settake" or command == "settile" then
         local sub = args[1] and args[1]:lower() or ""
         if sub == "clear" or sub == "hapus" or sub == "off" then
@@ -6899,6 +6725,80 @@ local function HandleMessage(text)
             Notify("Auto Drop saat jumlah >= " .. cfg.farmDropAt)
         else
             Notify("Pakai: " .. prefix .. "afdropat <1-200>")
+        end
+        return true
+
+    elseif command == "td" or command == "tnd" then
+        local want = WantedState(args[1], TD.on)
+        if want then
+            TD.Start()
+        else
+            TD.Stop("Dimatikan")
+        end
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
+    elseif command == "sett&d" or command == "settd" or command == "settnd" then
+        local sub = args[1] and args[1]:lower() or ""
+        if sub == "clear" or sub == "hapus" or sub == "off" then
+            cfg.tdSpot = {}
+            SaveConfig()
+            Notify("Tile drop T&D dihapus.")
+        else
+            local x, y = GetTile()
+            local worldName = CurrentWorldName()
+            if not x or worldName == "" then
+                Notify("Masuk world dulu, lalu berdiri di tile drop dan ketik " .. prefix .. "sett&d")
+            else
+                cfg.tdSpot = { x = x, y = y, world = worldName }
+                SaveConfig()
+                Notify(string.format("Tile drop T&D diset: %d, %d. Item yang sudah penuh di-drop di sini.", x, y))
+            end
+        end
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
+    elseif command == "tdrender" or command == "tdr" then
+        local det, reason = TD.Render()
+        if not det then
+            Notify("Render gagal: " .. tostring(reason))
+        elseif #det.list == 0 then
+            Notify("Render: tidak ada item di tanah.")
+        else
+            local parts = {}
+            for index, entry in ipairs(det.list) do
+                if index > 6 then
+                    table.insert(parts, string.format("+%d jenis lagi", #det.list - 6))
+                    break
+                end
+                table.insert(parts, string.format("%s x%d (%d tile)", entry.name, entry.amount, #entry.tileList))
+            end
+            Notify("Render: " .. table.concat(parts, ", ") .. ". Pilih di tab T&D atau " .. prefix .. "tditem <nama/id>")
+        end
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
+    elseif command == "tditem" then
+        if rest:lower() == "clear" or rest:lower() == "hapus" then
+            TD.Clear()
+            Notify("Item T&D dikosongkan.")
+        else
+            local id = tonumber(rest) or (rest ~= "" and FindItemIdByName(rest)) or nil
+            if id and id ~= 112 then
+                local on = TD.Toggle(id)
+                Notify((on and "T&D ditambah: " or "T&D dibuang: ") .. tostring(ItemName(id) or id))
+            else
+                Notify("Item tidak ditemukan: " .. tostring(rest))
+            end
+        end
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
         end
         return true
 
@@ -6974,7 +6874,9 @@ end
 PlayerGui.DescendantAdded:Connect(HookTextBox)
 Player.Chatted:Connect(Process)
 
+print("[PeexHubs GrowLock] Membuat tombol launcher (PH)...")
 BuildLauncher()
+print("[PeexHubs GrowLock] Berhasil dimuat sepenuhnya. Ketik /gt atau tekan tombol PH di pinggir layar.")
 if cfg.clickTp then
     clickConn = UserInputService.InputBegan:Connect(OnClick)
 end
@@ -7010,7 +6912,7 @@ task.spawn(function()
 end)
 
 if FindInventory() or InWorld(FindWorld()) then
-    Notify("PeexHubs | GrowLock v0.18 aktif. Ketik " .. cfg.prefix .. "gt atau tekan tombol GT.")
+    Notify("PeexHubs | GrowLock v0.25 aktif. Ketik " .. cfg.prefix .. "gt atau tekan tombol GT.")
 else
     Notify("Aktif. Belum masuk world / inventory belum terbaca; ketik " .. cfg.prefix .. "gstatus untuk cek.")
 end
