@@ -1,5 +1,5 @@
 --[[
-    PeexHubs | GrowLock v0.25   (untuk build Growlock.lua)
+    PeexHubs | GrowLock v0.27   (untuk build Growlock.lua)
 
     Command (prefix default "/"):
       /cd <jumlah> [lock]     Fast drop lock. Tanpa [lock] = pakai lock terpilih
@@ -46,7 +46,7 @@ if genv.GrowlockToolsLoaded then
     return
 end
 genv.GrowlockToolsLoaded = true
-print("[PeexHubs GrowLock] Mulai memuat v0.25...")
+print("[PeexHubs GrowLock] Mulai memuat v0.27...")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -73,6 +73,15 @@ local LOCKS = {
 -- UPDATE LOG
 ----------------------------------------------------------------------
 local UPDATE_LOG = {
+    {
+        version = "v0.26",
+        date = "2026-11-30",
+        notes = {
+            "Fix T&D: item di tile drop (/sett&d) tidak lagi diambil. Penyebab: item hasil drop jatuh ke bawah (keluar dari radius lama) dan objek drop asli dari server tidak ikut ditandai.",
+            "Zona drop sekarang = kolom tile drop +-2 dari 2 tile di atas sampai ke bawah; semua drop baru dipantau 2 detik setelah drop dan ditandai diabaikan.",
+            "T&D berjalan ke tile ambil tanpa melewati zona drop (menyentuh item = game mengambilnya).",
+        },
+    },
     {
         version = "v0.25",
         date = "2026-11-30",
@@ -905,6 +914,7 @@ end
 local dropBusy = false
 local lastDropAt = 0
 local STACK_MAX = 200 -- batas item per slot di inventory game
+
 
 local function DropLock(amount, lock)
     lock = lock or LockByKey(cfg.lock)
@@ -2635,7 +2645,8 @@ local function FarmFindPath(world, sx, sy, tx, ty)
             local nx, ny = x + step[1], y + step[2]
             local nk = ny * W + nx
             if parent[nk] == nil and nx >= minX and nx <= maxX and ny >= minY and ny <= maxY
-                and FarmPassable(world, nx, ny) then
+                and FarmPassable(world, nx, ny)
+                and not (Farm.avoid ~= nil and nk ~= goalKey and Farm.avoid(nx, ny)) then
                 parent[nk] = key
                 if nk == goalKey then
                     found = true
@@ -4033,7 +4044,10 @@ end
 --  diambil lagi.
 ----------------------------------------------------------------------
 do
-    local TD_SPOT_RADIUS = 2 -- drop dalam radius ini dari tile drop tidak diambil lagi
+    -- ZONA DROP: item yang di-drop muncul sekitar 0,75 tile di depan pemain lalu JATUH ke
+    -- bawah, jadi zonanya = kolom (tile drop +- 2) dari 2 tile di atas tile drop sampai ke
+    -- bawah. Tidak ada item di zona ini yang diambil T&D.
+    local TD_SPOT_COLUMNS = 2
 
     local function SelectedList()
         local set, list = {}, {}
@@ -4058,7 +4072,28 @@ do
     end
 
     local function NearSpot(spot, tx, ty)
-        return spot ~= nil and math.abs(tx - spot.x) <= TD_SPOT_RADIUS and math.abs(ty - spot.y) <= TD_SPOT_RADIUS
+        return spot ~= nil and math.abs(tx - spot.x) <= TD_SPOT_COLUMNS and ty >= spot.y - 2
+    end
+
+    -- jalan ke tile ambil TANPA melewati zona drop (game mengambil item kalau pemain
+    -- menyentuhnya, jadi lewat zona drop = ikut mengambil item yang sudah di-drop)
+    local function WalkAvoiding(world, tx, ty, alive)
+        local cx, cy = GetTile()
+        if cx == tx and cy == ty then
+            return true
+        end
+        local spot = Spot()
+        Farm.avoid = spot and function(x, y)
+            return NearSpot(spot, x, y)
+        end or nil
+        local okWalk, walked = pcall(FarmWalkTo, world, tx, ty, alive)
+        Farm.avoid = nil
+        if not okWalk or not walked then
+            return false
+        end
+        task.wait(0.1)
+        local nx, ny = GetTile()
+        return nx == tx and ny == ty
     end
 
     local function ValidDrop(drop)
@@ -4270,16 +4305,21 @@ do
                         end
                         remaining -= n
                     end
-                    task.wait(0.4)
-                    -- drop yang baru dibuat ditandai supaya tidak diambil lagi
-                    local okL2, listAfter = pcall(world.dropList)
-                    if okL2 and type(listAfter) == "table" then
-                        for _, d in ipairs(listAfter) do
-                            if not before[d] then
-                                Farm.ignore[d] = true
+                    -- Drop dibuat dulu sebagai objek "pending" lokal, lalu DIGANTI objek asli dari
+                    -- server saat tiba. Jadi pantau beberapa detik dan tandai semua drop baru
+                    -- supaya tidak diambil lagi.
+                    local untilAt = os.clock() + 2
+                    repeat
+                        task.wait(0.1)
+                        local okL2, listAfter = pcall(world.dropList)
+                        if okL2 and type(listAfter) == "table" then
+                            for _, d in ipairs(listAfter) do
+                                if not before[d] then
+                                    Farm.ignore[d] = true
+                                end
                             end
                         end
-                    end
+                    until os.clock() >= untilAt or not alive()
                     local after = RealCount(id)
                     local dropped = after and (have - after) or (have - remaining)
                     if dropped > 0 then
@@ -4375,7 +4415,7 @@ do
                         end
                     end
                     local stop = stops[bestIndex]
-                    if FarmGoTile(world, stop.x, stop.y, stillHere) then
+                    if WalkAvoiding(world, stop.x, stop.y, stillHere) then
                         -- tunggu sistem collect game mengambil semua item pilihan di tile ini
                         local waited = os.clock()
                         while stillHere() and os.clock() - waited < 1.5 do
@@ -4403,6 +4443,7 @@ do
         TD.on = false
         TD.token += 1
         dropBusy = false
+        Farm.avoid = nil
         TD.status = reason or "Mati"
         if was and reason then
             Notify("T&D: " .. reason)
@@ -5083,7 +5124,7 @@ local function BuildSettingsPage(page)
             ui.gui:Destroy()
         end
     end, C.bad)
-    AddLabel(page, "PeexHubs | GrowLock v0.25. Command: " .. cfg.prefix .. "gt, " .. cfg.prefix .. "cd, "
+    AddLabel(page, "PeexHubs | GrowLock v0.27. Command: " .. cfg.prefix .. "gt, " .. cfg.prefix .. "cd, "
         .. cfg.prefix .. "ctp, " .. cfg.prefix .. "noclip, " .. cfg.prefix .. "god, " .. cfg.prefix .. "gstatus")
 end
 
@@ -6212,7 +6253,7 @@ local function OpenWindow(tabId)
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(10, 0),
         Size = UDim2.new(1, -90, 1, 0),
-        Text = "PeexHubs | GrowLock v0.25",
+        Text = "PeexHubs | GrowLock v0.27",
         TextColor3 = Color3.new(1, 1, 1),
         Font = FONT,
         TextSize = 14,
@@ -6912,7 +6953,7 @@ task.spawn(function()
 end)
 
 if FindInventory() or InWorld(FindWorld()) then
-    Notify("PeexHubs | GrowLock v0.25 aktif. Ketik " .. cfg.prefix .. "gt atau tekan tombol GT.")
+    Notify("PeexHubs | GrowLock v0.27 aktif. Ketik " .. cfg.prefix .. "gt atau tekan tombol GT.")
 else
     Notify("Aktif. Belum masuk world / inventory belum terbaca; ketik " .. cfg.prefix .. "gstatus untuk cek.")
 end
