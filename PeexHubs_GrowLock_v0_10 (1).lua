@@ -1,5 +1,5 @@
 --[[
-    PeexHubs | GrowLock v0.27   (untuk build Growlock.lua)
+    PeexHubs | GrowLock v0.34   (untuk build Growlock.lua)
 
     Command (prefix default "/"):
       /cd <jumlah> [lock]     Fast drop lock. Tanpa [lock] = pakai lock terpilih
@@ -14,13 +14,22 @@
       /afdelay <detik>        Delay hit/place (hit min 0.22 dtk, place min 0.2 dtk)
       /log                    Buka tab Update Log
       /afid <nama|id>         Block yang di-farm
+      /afgems [on|off]        Auto Farm: jangan ambil gems, hanya block/seed (default ON)
+      /afmag [on|off]         Auto Farm Magplant: place dari MAGPLANT lewat Remote (item ikut isi magplant)
+      /fastcollect [on|off]   Fast Collect: ambil SEMUA drop di world secepat mungkin, bukan
+                              hanya area Auto Farm. Matikan Auto Farm/Dirt/T&D saat dinyalakan.
+      /fcgems [on|off]        Fast Collect: jangan ambil gems (default OFF, ambil semua)
       /df [on|off]            Auto Dirt Farm (dig sampai bedrock, respawn, place dirt, tanam+panen seed)
       /td [on|off]            T&D: ambil item pilihan dari tanah, drop di tile drop kalau sudah 200
+      /seeddrop [on|off]       Auto Drop Seed All: drop terus semua seed di inventory
+      /seedblock <nama|id>     Blokir/batal blokir satu seed (maks 10, tidak ikut di-drop)
+      /seedblock clear         Kosongkan semua seed yang diblokir
       /sett&d [clear]         Set tile drop T&D di posisi berdiri (hapus dengan clear)
       /tdrender               Render world: daftar item di tanah beserta tile-nya
       /tditem <nama|id>       Pilih / batal pilih item yang di-take (clear = kosongkan)
       /fblock <nama|id|auto>  Block hasil panen yang dibuang saat penuh (auto = dari nama seed)
       /gstatus                Cek status world / posisi / kamera
+      /boss [clear]           Info Boss baca-saja: BossSync, BossNoBuild, hasil/reward terakhir
       /gt                     Buka/tutup GUI
 
     Nama lock: wl, dl, bgl, small, big, huge
@@ -46,7 +55,7 @@ if genv.GrowlockToolsLoaded then
     return
 end
 genv.GrowlockToolsLoaded = true
-print("[PeexHubs GrowLock] Mulai memuat v0.27...")
+print("[PeexHubs GrowLock] Mulai memuat v0.34...")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -73,6 +82,102 @@ local LOCKS = {
 -- UPDATE LOG
 ----------------------------------------------------------------------
 local UPDATE_LOG = {
+    {
+        version = "v0.34",
+        date = "2026-12-20",
+        notes = {
+            "Tab Boss: id item di data result sekarang diterjemahkan otomatis jadi nama item "
+                .. "lewat ItemDB game (mis. id=242 [World Lock?]), jadi reward kebaca langsung "
+                .. "di panel tanpa perlu tempel ke Muse dulu. Tanda ? karena bentuk persis data "
+                .. "result belum pernah terlihat; yang diterjemahkan cuma angka di kunci id/itemId "
+                .. "atau pasangan {id, n} ala slot inventory game ini.",
+            "Result dari world lain sekarang ditandai di catatan. Game sendiri cuma menampilkan "
+                .. "result kalau nama world-nya sama dengan world yang sedang dimasuki, jadi "
+                .. "penanda ini mencegah reward world sebelah kebaca sebagai reward lu. "
+                .. "Isi lain sama persis v0.33, termasuk /afmag dan proteksi Magplant Remote.",
+        },
+    },
+    {
+        version = "v0.33",
+        date = "2026-12-19",
+        notes = {
+            "Tab Boss baru (UI hub sendiri, baca-saja): status world + BossNoBuild live, "
+                .. "pencatat semua event WorldRemotes.BossSync yang server kirim ke client ini "
+                .. "(waktu, jenis, isi data diratakan aman), hasil terakhir, tombol salin/bersihkan. "
+                .. "Reward boss baru kebaca setelah satu pertarungan manual selesai, karena server "
+                .. "baru mengirim result saat itu; kata reward memang tidak ada di dump client.",
+            "Command baru: /boss [clear]. Panel ini tidak membuka EditBossUI game (itu khusus "
+                .. "owner), tidak menyerang boss, dan tidak mengubah damage apa pun.",
+        },
+    },
+    {
+        version = "v0.32",
+        date = "2026-12-19",
+        notes = {
+            "Fix audit pagi v0.31: jalur cadangan baca magRemote tidak lagi memanggil FarmTile "
+                .. "(fungsi itu baru didefinisikan di bawah blok Magplant, jadi di Luau dia terbaca "
+                .. "global nil dan bisa error diam-diam pas magResolve tidak ketemu). Sekarang grid fg "
+                .. "dicek langsung, jadi baris status Magplant tetap ke-update dan Farm.Start tidak "
+                .. "berhenti tanpa pesan. Isi lain sama persis v0.31.",
+        },
+    },
+    {
+        version = "v0.31",
+        date = "2026-12-19",
+        notes = {
+            "Auto Farm Magplant (/afmag, toggle tab Farm): place memakai jalur resmi game "
+                .. "WorldRemotes.MagRemotePlace(magX, magY, tileX, tileY, flip), jadi stok berkurang dari "
+                .. "MAGPLANT 5000, bukan inventory. Block yang di-farm ikut isi magplant.",
+            "Proteksi keras: Magplant Remote (5640), MAGPLANT (5638), Gaia's Beacon (6946), dan "
+                .. "Unstable Tesseract (6948) tidak pernah di-place/punch/break/drop Auto Farm. Penyebab "
+                .. "remote hilang sebelumnya: remote muncul di daftar block inventory, jadi kalau kepilih "
+                .. "farm menaruhnya sebagai tile lalu bag:remove dan memecahnya.",
+            "Baris status Magplant di tab Farm: remote ada/tidak, magplant terhubung, isi/stok, ter-place.",
+            "Laporan pemakaian Telegram v0.27 yang muncul lagi di v0.30 dihapus lagi dari file ini.",
+        },
+    },
+    {
+        version = "v0.30",
+        date = "2026-12-08",
+        notes = {
+            "Fitur baru: Fast Collect (tab Fitur). Terus memantau SEMUA drop di world (tidak dibatasi "
+                .. "area Auto Farm): tiap drop dicoba diambil langsung lewat sistem collect asli game "
+                .. "tanpa jalan sama sekali; kalau gagal, tile PALING DEKAT yang bisa dijangkau dicari "
+                .. "dan dituju, lalu langsung diambil begitu sampai. Saling menghentikan dengan Auto "
+                .. "Farm, Auto Dirt Farm, dan T&D supaya gerak tidak rebutan.",
+            "Command baru: /fastcollect [on|off] (alias /fc), /fcgems [on|off].",
+        },
+    },
+    {
+        version = "v0.29",
+        date = "2026-12-08",
+        notes = {
+            "Auto Farm: tambah opsi 'Jangan ambil gems' (default ON) supaya Auto Collect hanya mengambil "
+                .. "block/seed hasil farm, gems dibiarkan di tanah. Toggle di tab Farm atau /afgems [on|off].",
+            "Auto Collect (Farm, Dirt Farm, T&D) sekarang mencoba sistem collect ASLI game (world.takeDrop) "
+                .. "langsung lebih dulu untuk tiap drop, tanpa jalan sama sekali. Kalau server menolak karena "
+                .. "posisi kita jauh, baru berjalan ke tile itu sebagai cadangan (persis seperti sebelumnya). "
+                .. "Catatan: server tetap memvalidasi posisi asli kita, jadi untuk drop yang jauh script masih "
+                .. "perlu berjalan ke sana; bagian ini hanya menghindari jalan kalau ternyata tidak perlu.",
+        },
+    },
+    {
+        version = "v0.28",
+        date = "2026-12-05",
+        notes = {
+            "Fitur baru: Auto Drop Seed All (tab Drop). Selama aktif, SEMUA seed di inventory terus "
+                .. "di-drop, kecuali seed yang diblokir manual (maks 10, cari & pilih di tab Drop) atau "
+                .. "seed yang sedang dipakai Auto Dirt Farm untuk tanam ulang (dilindungi otomatis).",
+            "Command baru: /seeddrop [on|off], /seedblock <nama|id>, /seedblock clear.",
+        },
+    },
+    {
+        version = "v0.27",
+        date = "2026-12-03",
+        notes = {
+            "Laporan pemakaian: saat script selesai dimuat, runtime mengirim nama pengguna (DisplayName + @username) dan ringkasan jumlah lock yang dimiliki (WL/DL/BGL/Small/Big/Huge) ke server verifikasi milik penjual script, untuk mencocokkan pemakaian dengan pembelian. Tidak ada notifikasi/toast yang tampil di layar saat ini terjadi; kirim gagal pun dibiarkan diam (tidak mengganggu pemakaian script).",
+        },
+    },
     {
         version = "v0.26",
         date = "2026-11-30",
@@ -275,6 +380,9 @@ local cfg = {
     farmId = 0,           -- id block yang di-farm
     farmDelay = 0.05,     -- jeda antar hit / place (detik, minimal 0.01)
     farmCollect = true,   -- ambil drop otomatis di area 5x5
+    farmMag = false,     -- Auto Farm Magplant: place dari MAGPLANT lewat Remote
+    farmSkipGems = true,  -- Auto Farm: JANGAN ambil gems, hanya block/seed hasil farm
+    fastSkipGems = false, -- Fast Collect: JANGAN ambil gems (default OFF, ambil semua)
     farmBatch = true,     -- true = place/break semua tile serentak, false = satu per satu
     farmDropOn = false,   -- auto drop item terpilih saat jumlahnya sudah mencapai batas
     farmDropId = 0,       -- id item yang di-drop saat penuh
@@ -306,6 +414,7 @@ local cfg = {
     idName = "",          -- nama ID Growlock palsu
     idHidden = false,     -- tampilkan [HIDDEN]
     idTitle = "",         -- "" = asli, "none" = tanpa title, id title, atau teks bebas
+    seedBlock = {},       -- id seed yang TIDAK ikut di-drop Auto Drop Seed All (maks 10)
 }
 
 local function LoadConfig()
@@ -364,6 +473,19 @@ local function LoadConfig()
     cfg.uiScale = math.clamp(tonumber(cfg.uiScale) or 1, 0.6, 1.6)
     cfg.winX = tonumber(cfg.winX) or 0
     cfg.winY = tonumber(cfg.winY) or 0
+    do
+        local seeds, seen = {}, {}
+        if type(cfg.seedBlock) == "table" then
+            for _, id in ipairs(cfg.seedBlock) do
+                id = tonumber(id)
+                if id and not seen[id] and #seeds < 10 then
+                    seen[id] = true
+                    table.insert(seeds, math.floor(id))
+                end
+            end
+        end
+        cfg.seedBlock = seeds
+    end
 end
 
 local function SaveConfig()
@@ -572,6 +694,167 @@ local function CurrentWorldName()
     local name = rawget(world, "name")
     return (type(name) == "string" and name ~= "") and name or "?"
 end
+
+----------------------------------------------------------------------
+-- INFO BOSS (baca-saja, UI hub sendiri)
+-- Modul DungeonBoss/EditBossUI/BossResultUI game tidak ada di dump, dan
+-- hub tidak membuka UI owner itu. Yang dicatat cuma data yang server
+-- memang kirim ke client ini sebagai player: event WorldRemotes.BossSync,
+-- attribute BossNoBuild, dan nama world. Tidak ada hit, tidak ada edit.
+----------------------------------------------------------------------
+local Boss = {
+    log = {},            -- terbaru di depan
+    hook = "menunggu WorldRemotes.BossSync...",
+    noBuild = nil,
+    lastResult = nil,
+    onUpdate = nil,
+}
+
+local BossDbLastTry = -math.huge
+local function BossItemName(id)
+    -- GetItemDB menunggu sampai 5+5 detik kalau Shared/ItemDB belum ada, jadi
+    -- jangan panggil berulang dalam satu event; coba lagi paling cepat 30 detik.
+    if os.clock() - BossDbLastTry < 30 and not ItemDB then
+        return nil
+    end
+    BossDbLastTry = os.clock()
+    local ok, db = pcall(GetItemDB)
+    local item = ok and type(db) == "table" and db[id] or nil
+    return type(item) == "table" and type(item.name) == "string" and item.name or nil
+end
+
+local BOSS_ID_KEYS = { id = true, itemId = true, item_id = true, item = true, rewardId = true }
+local function BossSerialize(value, depth, seen, keyHint)
+    depth = depth or 0
+    seen = seen or {}
+    local kind = typeof(value)
+    if kind == "string" then
+        if #value > 200 then
+            return string.sub(value, 1, 200) .. "...(" .. #value .. " char)"
+        end
+        return value
+    elseif kind == "number" then
+        if BOSS_ID_KEYS[keyHint] then
+            local name = BossItemName(value)
+            if name then
+                return tostring(value) .. " [" .. name .. "?]"
+            end
+        end
+        return tostring(value)
+    elseif kind == "boolean" or kind == "nil" then
+        return tostring(value)
+    elseif kind == "table" then
+        if seen[value] then
+            return "<tabel berputar>"
+        end
+        if depth >= 4 then
+            return "<tabel, kedalaman maks>"
+        end
+        seen[value] = true
+        local keys = {}
+        for k in pairs(value) do
+            table.insert(keys, k)
+        end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        local parts = {}
+        for i, k in ipairs(keys) do
+            if i > 40 then
+                table.insert(parts, "...(" .. (#keys - 40) .. " lagi)")
+                break
+            end
+            local hint = k
+            if k == 1 and (type(value.n) == "number" or type(value.count) == "number"
+                or type(value.amount) == "number" or type(value.qty) == "number") then
+                hint = "id" -- pasangan {id, n} ala slot inventory game ini
+            end
+            local ok, text = pcall(BossSerialize, value[k], depth + 1, seen, hint)
+            table.insert(parts, tostring(k) .. "=" .. (ok and text or "<gagal dibaca>"))
+        end
+        seen[value] = nil
+        if #parts == 0 then
+            return "{}"
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    else
+        local ok, text = pcall(tostring, value)
+        return "<" .. kind .. ": " .. (ok and text or "?") .. ">"
+    end
+end
+
+local function BossRecord(kind, world, text)
+    table.insert(Boss.log, 1, {
+        time = os.date("%H:%M:%S"),
+        kind = tostring(kind),
+        world = tostring(world or "?"),
+        text = text,
+    })
+    while #Boss.log > 50 do
+        table.remove(Boss.log)
+    end
+    if Boss.onUpdate then
+        pcall(Boss.onUpdate)
+    end
+end
+
+local function BossStart()
+    local okAttr, errAttr = pcall(function()
+        Boss.noBuild = Player:GetAttribute("BossNoBuild") == true
+        Player:GetAttributeChangedSignal("BossNoBuild"):Connect(function()
+            local now = Player:GetAttribute("BossNoBuild") == true
+            if now ~= Boss.noBuild then
+                Boss.noBuild = now
+                BossRecord("BossNoBuild", CurrentWorldName(),
+                    now and "AKTIF (build dilarang, boss jalan)" or "mati (build boleh lagi)")
+            elseif Boss.onUpdate then
+                pcall(Boss.onUpdate)
+            end
+        end)
+    end)
+    if not okAttr then
+        Boss.hook = "attribute BossNoBuild gagal dibaca: " .. tostring(errAttr)
+    end
+    task.spawn(function()
+        local ok, err = pcall(function()
+            local remotes = ReplicatedStorage:WaitForChild("WorldRemotes", 60)
+            local sync = remotes and remotes:WaitForChild("BossSync", 60)
+            if not sync then
+                Boss.hook = "WorldRemotes.BossSync TIDAK ketemu (build game mungkin berubah)"
+                if Boss.onUpdate then pcall(Boss.onUpdate) end
+                return
+            end
+            sync.OnClientEvent:Connect(function(...)
+                local args = { ... }
+                local kind = args[1]
+                local world = args[2]
+                local rest = {}
+                for i = 3, select("#", ...) do
+                    table.insert(rest, BossSerialize(args[i]))
+                end
+                local text = #rest > 0 and table.concat(rest, " | ") or "(tanpa data tambahan)"
+                if #text > 1500 then
+                    text = string.sub(text, 1, 1500) .. "...(dipotong)"
+                end
+                if kind == "result" then
+                    -- Game cuma menampilkan result kalau world-nya sama dengan world
+                    -- yang sedang dimasuki; tandai yang beda supaya tidak salah baca.
+                    local here = CurrentWorldName()
+                    if here ~= "" and here ~= "?" and tostring(world or "?") ~= here then
+                        text = text .. " (result world lain, game sendiri mengabaikannya)"
+                    end
+                    Boss.lastResult = { time = os.date("%H:%M:%S"), world = tostring(world or "?"), text = text }
+                end
+                BossRecord(kind, world, text)
+            end)
+            Boss.hook = "terhubung ke BossSync, menunggu event"
+            if Boss.onUpdate then pcall(Boss.onUpdate) end
+        end)
+        if not ok then
+            Boss.hook = "hook BossSync gagal: " .. tostring(err)
+            if Boss.onUpdate then pcall(Boss.onUpdate) end
+        end
+    end)
+end
+pcall(BossStart)
 
 -- Posisi float (x, y, arah). Dibaca dari upvalue fungsi milik game:
 --  B) world.goTo  -> dua angka pertama = posisi pemain (x, kaki y)  [utama]
@@ -914,8 +1197,6 @@ end
 local dropBusy = false
 local lastDropAt = 0
 local STACK_MAX = 200 -- batas item per slot di inventory game
-
-
 local function DropLock(amount, lock)
     lock = lock or LockByKey(cfg.lock)
     if dropBusy then
@@ -2230,6 +2511,7 @@ end)
 local Dirt = { on = false, token = 0, status = "Mati", stats = { rows = 0, broken = 0, placed = 0, planted = 0, harvested = 0, picked = 0 } }
 
 local TD = { on = false, token = 0, status = "Mati", stats = { picked = 0, dropped = 0, tiles = 0 }, detected = nil }
+local FastCollect = { on = false, token = 0, status = "Mati", picked = 0 }
 
 local Farm = {
     on = false,
@@ -2349,6 +2631,59 @@ local function RealCount(id)
         return nil
     end
     return n - Visual.Granted(id)
+end
+
+
+----------------------------------------------------------------------
+-- MAGPLANT (Growlockss.lua: MAGPLANT 5000=5638, Remote=5640, Gaia=6946, Tesseract=6948)
+-- Link cuma world.magRemote={x,y} (onRemoteLinked / Get Remote di TesseractUI,
+-- modul UI itu tidak ada di dump). world.magResolve() memvalidasi fg[y][x]==5638,
+-- tesseracts.get(x,y)={id,stock,...}, canRemote; fallback tesseracts.findActiveMag.
+-- Place resmi (magTap/plowAutoPlant): PlayerPos ping, stok lokal dikurangi +
+-- tesseracts.set, tile lokal, lalu WorldRemotes.MagRemotePlace:FireServer(
+-- magX, magY, tileX, tileY, flip). Server yang memutuskan; TesseractChanged menyinkronkan.
+-- Remote dihapus game sendiri saat leave/world load (count 5640 -> remove).
+----------------------------------------------------------------------
+local MAG_ID, MAG_REMOTE_ID = 5638, 5640
+local FARM_PROTECTED = { [5638]=true, [5640]=true, [6946]=true, [6948]=true }
+Farm.magStatus = "Magplant: belum dicek"
+Farm.magPlaced = 0
+local function FarmMagResolve(world)
+    local info={remote=(CountItem(MAG_REMOTE_ID) or 0)>0}
+    if not world then Farm.magStatus="Magplant: world tidak terbaca"; return nil,info end
+    local mx,my,state
+    if type(rawget(world,"magResolve"))=="function" then
+        local ok,a,b,c=pcall(world.magResolve); if ok then mx,my,state=a,b,c end
+    end
+    if not (mx and state) then
+        local link=rawget(world,"magRemote")
+        local fg=rawget(world,"fg"); local row=type(fg)=="table" and fg[link and link.y] or nil
+        if type(link)=="table" and type(row)=="table" and row[link.x]==MAG_ID then
+            local ts=rawget(world,"tesseracts")
+            if ts and type(ts.get)=="function" then local ok,st=pcall(ts.get,link.x,link.y); if ok then mx,my,state=link.x,link.y,st end end
+        end
+    end
+    if not (mx and type(state)=="table" and state.id) then
+        Farm.magStatus=string.format("Magplant: remote %s, magplant terhubung: TIDAK ADA (Get Remote dulu di MAGPLANT berisi item), ter-place %d",info.remote and "ada" or "TIDAK ADA",Farm.magPlaced or 0)
+        return nil,info
+    end
+    info.x,info.y,info.state,info.id,info.stock=mx,my,state,state.id,math.max(0,math.floor(tonumber(state.stock) or 0))
+    Farm.magStatus=string.format("Magplant: remote %s, terhubung %d,%d, isi %s x%d, ter-place %d",info.remote and "ada" or "TIDAK ADA",mx,my,tostring(ItemName(state.id) or state.id),info.stock,Farm.magPlaced or 0)
+    return info,info
+end
+local MagPlaceRemote=nil
+local function FarmMagPlace(world,mag,layer,x,y)
+    if MagPlaceRemote==nil then local r=ReplicatedStorage:FindFirstChild("WorldRemotes"); MagPlaceRemote=(r and r:FindFirstChild("MagRemotePlace")) or false end
+    if not MagPlaceRemote then Farm.magStatus="Magplant: remote event MagRemotePlace TIDAK ADA"; return false end
+    FarmPing()
+    mag.state.stock=math.max(0,(tonumber(mag.state.stock) or 0)-1); mag.state.building=mag.state.stock>0
+    pcall(function() world.tesseracts.set(mag.x,mag.y,mag.state) end)
+    if type(rawget(world,"tileChanged"))=="function" then pcall(world.tileChanged,layer,x,y,mag.id,false)
+    else local g=rawget(world,layer); if type(g)=="table" and type(g[y])=="table" then g[y][x]=mag.id end end
+    local gx=GetGridState(); local flip=gx and x<math.floor(gx) or false
+    local ok=pcall(MagPlaceRemote.FireServer,MagPlaceRemote,mag.x,mag.y,x,y,flip)
+    if ok then Farm.magPlaced=(Farm.magPlaced or 0)+1 end
+    return ok
 end
 
 local function FarmLayerOf(id)
@@ -2487,7 +2822,7 @@ function Farm.Inventory()
         n = n - Visual.Granted(id)
         local item = db and db[id]
         local kind = type(item) == "table" and item.kind or nil
-        if n > 0 and type(item) == "table" and kind ~= "tool" and kind ~= "cloth" then
+        if n > 0 and type(item) == "table" and kind ~= "tool" and kind ~= "cloth" and not FARM_PROTECTED[id] then
             table.insert(list, { id = id, n = n, name = ItemName(id) or ("Item " .. id) })
         end
     end
@@ -2696,6 +3031,45 @@ local function FarmWalkTo(world, tx, ty, alive)
     return true
 end
 
+-- Jumlah yang boleh diambil dari sebuah drop (sama seperti perhitungan game): gems selalu
+-- penuh, item lain dibatasi sisa slot di bag.
+local function FarmTakeAmount(drop)
+    local n = (type(drop.n) == "number" and drop.n > 0) and drop.n or 1
+    if drop.id == 112 then
+        return n
+    end
+    local bag = FarmBag()
+    if not bag then
+        return n
+    end
+    local ok, room = pcall(bag.room, bag, drop.id)
+    if ok and type(room) == "number" then
+        return math.max(0, math.min(n, room))
+    end
+    return n
+end
+
+-- SISTEM COLLECT ASLI GAME: world.takeDrop(uid, jumlah). Fungsi ini membaca posisi
+-- karakter kita yang SESUNGGUHNYA secara internal lalu mengirim request "take" ke server;
+-- SERVER yang memutuskan boleh/tidak dari posisi itu (lihat catatan di atas FarmCollect).
+-- Dicoba dulu di sini TANPA jalan sama sekali: kalau drop-nya cukup dekat / server
+-- mengizinkan, langsung berhasil dan kita tidak perlu pindah tile. Kalau ditolak (jauh),
+-- return 0 dan FarmCollect akan jalan ke tile itu sebagai cadangan, seperti sebelumnya.
+local function FarmTakeDirect(world, drop)
+    if type(rawget(world, "takeDrop")) ~= "function" or drop.uid == nil then
+        return 0
+    end
+    local amount = FarmTakeAmount(drop)
+    if amount <= 0 then
+        return 0
+    end
+    local ok, got = pcall(world.takeDrop, drop.uid, amount)
+    if ok and type(got) == "number" and got > 0 then
+        return got
+    end
+    return 0
+end
+
 -- Return: jumlah drop yang berhasil diambil, ringkasan sisa { total, full, blocked }
 -- opts.fast       : tunggu drop muncul lebih singkat (collect cepat per pohon)
 -- opts.noReturn   : jangan berjalan kembali ke anchor di akhir
@@ -2736,9 +3110,24 @@ local function FarmCollect(world, anchor, alive, tracker, opts)
         end
         pass += 1
 
-        -- satu pemberhentian per tile
-        local stops, remaining = {}, {}
+        -- 1) SISTEM COLLECT ASLI (world.takeDrop): dicoba dulu untuk SEMUA target,
+        --    TANPA jalan sama sekali. Fungsi ini memakai posisi karakter kita yang
+        --    sesungguhnya; server yang memutuskan boleh/tidak dari situ. Drop yang
+        --    cukup dekat biasanya langsung berhasil di sini; yang jauh ditolak (0)
+        --    dan baru ditangani di langkah 2 (jalan ke tile-nya, seperti sebelumnya).
+        local stillHere = {}
         for _, drop in ipairs(list) do
+            if not (alive() and FarmTakeDirect(world, drop) > 0) then
+                table.insert(stillHere, drop)
+            end
+        end
+        if #stillHere == 0 then
+            continue
+        end
+
+        -- 2) satu pemberhentian per tile untuk sisanya, urut terdekat
+        local stops, remaining = {}, {}
+        for _, drop in ipairs(stillHere) do
             local tx, ty = FarmDropTile(drop)
             local key = ty * world.w + tx
             if not stops[key] then
@@ -2760,9 +3149,17 @@ local function FarmCollect(world, anchor, alive, tracker, opts)
             if FarmWalkTo(world, stop.x, stop.y, alive) then
                 moved = true
                 cx, cy = stop.x, stop.y
-                -- tunggu sistem collect game mengambil SEMUA drop di tile ini
+                -- sudah benar-benar di tile ini: panggil langsung sistem collect asli
+                -- buat tiap drop di sini (bukan menunggu pasif)
+                for _, drop in ipairs(FarmTargets(world, tracker)) do
+                    local tx, ty = FarmDropTile(drop)
+                    if tx == stop.x and ty == stop.y and not FarmBagFull(drop) then
+                        FarmTakeDirect(world, drop)
+                    end
+                end
+                -- verifikasi singkat (jaga-jaga ada jeda jaringan sebelum dropList terbarui)
                 local waited = os.clock()
-                while alive() and os.clock() - waited < 1.5 do
+                while alive() and os.clock() - waited < 0.6 do
                     local here = 0
                     for _, drop in ipairs(FarmTargets(world, tracker)) do
                         local tx, ty = FarmDropTile(drop)
@@ -2951,7 +3348,7 @@ end
 
 local function FarmMaybeDrop(world, alive)
     local id = cfg.farmDropId
-    if not cfg.farmDropOn or type(id) ~= "number" or id <= 0 or dropBusy then
+    if not cfg.farmDropOn or type(id) ~= "number" or id <= 0 or FARM_PROTECTED[id] or dropBusy then
         return false
     end
     local have = RealCount(id)
@@ -3060,8 +3457,19 @@ local function FarmCycle(token)
         return false, "World berubah"
     end
     local id = cfg.farmId
-    if type(id) ~= "number" or id <= 0 then
-        return false, "Pilih block dulu"
+    local mag = nil
+    if cfg.farmMag then
+        mag = FarmMagResolve(world)
+        if not mag then return false, Farm.magStatus end
+        if not mag.remote then return false, "Magplant Remote tidak ada di inventory (Get Remote dulu)" end
+        if mag.stock <= 0 then return false, "MAGPLANT habis: " .. Farm.magStatus end
+        id = mag.id
+    elseif FARM_PROTECTED[id] then
+        FarmMagResolve(world)
+        return false, "Item itu dilindungi (Remote/MAGPLANT tidak di-farm). Nyalakan /afmag untuk farm dari magplant"
+    end
+    if type(id) ~= "number" or id <= 0 or FARM_PROTECTED[id] then
+        return false, mag and "Isi MAGPLANT tidak bisa di-farm" or "Pilih block dulu"
     end
     local net = FarmNet()
     if not net then
@@ -3085,7 +3493,7 @@ local function FarmCycle(token)
     -- item farm habis? ambil dulu dari tile ambil (kalau diset), lalu lanjut
     do
         local have0 = RealCount(id)
-        if have0 ~= nil and have0 <= 0 and FarmTakeSpot() then
+        if not mag and have0 ~= nil and have0 <= 0 and FarmTakeSpot() then
             if not FarmRestock(world, alive) then
                 return false, (ItemName(id) or "Block") .. " habis dan gagal mengambil dari tile ambil"
             end
@@ -3106,7 +3514,7 @@ local function FarmCycle(token)
     Farm.status = "Place " .. (ItemName(id) or id)
     local placedAt = {}
     local outOfItem = false
-    local left = RealCount(id)
+    local left = mag and mag.stock or RealCount(id)
     local batch = cfg.farmBatch and true or false
     if batch then
         -- serentak: satu gerbang saja, semua tile dikirim dalam satu putaran
@@ -3128,7 +3536,11 @@ local function FarmCycle(token)
                 if not alive() then
                     return true
                 end
-                if FarmSetTile(net, world, layer, cell.x, cell.y, id) then
+                if mag then
+                    if FarmMagPlace(world, mag, layer, cell.x, cell.y) then
+                        left -= 1; placedAt[cell.key]=os.clock(); Farm.stats.placed += 1; FarmMagResolve(world)
+                    end
+                elseif FarmSetTile(net, world, layer, cell.x, cell.y, id) then
                     local bag = FarmBag()
                     local removed = false
                     if bag and type(bag.remove) == "function" then
@@ -3152,6 +3564,7 @@ local function FarmCycle(token)
     Farm.status = "Break " .. (ItemName(id) or id)
     -- pantau drop baru dari tile hijau sejak break dimulai (drop bisa jatuh ke bawah)
     local tracker = FarmStartTracker(world, cells, alive)
+    tracker.skipId = cfg.farmSkipGems and 112 or nil -- jangan ambil gems, hanya block/seed
     local perPunch = FarmPunchPower()
     local needed = hits * 6
     local punchGap = math.max(FARM_PUNCH_MIN, delay)
@@ -3258,6 +3671,9 @@ local function FarmCycle(token)
 
     Farm.stats.cycles += 1
     if outOfItem then
+        if mag then
+            return false, "MAGPLANT habis di tengah farm: " .. Farm.magStatus
+        end
         if FarmTakeSpot() and alive() then
             if FarmRestock(world, alive) then
                 return true -- sudah diambil & kembali: siklus berikutnya melanjutkan farm
@@ -3289,6 +3705,9 @@ function Farm.Start()
     if TD.on then
         TD.Stop("Auto Farm dinyalakan")
     end
+    if FastCollect.on then
+        FastCollect.Stop("Auto Farm dinyalakan")
+    end
     local world = FindWorld()
     if not InWorld(world) then
         Notify("Belum masuk world.")
@@ -3299,8 +3718,12 @@ function Farm.Start()
         Notify("Posisi pemain tidak terbaca. " .. Diag())
         return false
     end
-    if type(cfg.farmId) ~= "number" or cfg.farmId <= 0 then
-        Notify("Pilih block di tab Farm dulu.")
+    if cfg.farmMag then
+        local mag = FarmMagResolve(world)
+        if not mag or not mag.remote or mag.stock <= 0 then Notify(Farm.magStatus); return false end
+        Notify(Farm.magStatus)
+    elseif type(cfg.farmId) ~= "number" or cfg.farmId <= 0 or FARM_PROTECTED[cfg.farmId] then
+        Notify(FARM_PROTECTED[cfg.farmId] and "Remote/MAGPLANT dilindungi. Nyalakan Auto Farm Magplant (/afmag)." or "Pilih block di tab Farm dulu.")
         return false
     end
     Farm.anchor = {
@@ -3996,6 +4419,9 @@ do
         if TD.on then
             TD.Stop("Auto Dirt Farm dinyalakan")
         end
+        if FastCollect.on then
+            FastCollect.Stop("Auto Dirt Farm dinyalakan")
+        end
         Dirt.stats = { rows = 0, broken = 0, placed = 0, planted = 0, harvested = 0, picked = 0 }
         Dirt.token += 1
         local token = Dirt.token
@@ -4024,6 +4450,371 @@ do
         Notify("Auto Dirt Farm aktif.")
         return true
     end
+end
+
+----------------------------------------------------------------------
+-- AUTO DROP SEED ALL
+-- Selama aktif, SEMUA seed (item.kind == "seed") yang ada di inventory terus-menerus
+-- di-drop, kecuali:
+--   * seed yang diblokir manual (maks 10, dipilih lewat pencarian di tab Drop), dan
+--   * seed yang sedang dipakai Auto Dirt Farm untuk tanam ulang (dilindungi otomatis
+--     selama Auto Dirt Farm aktif, supaya kedua fitur tidak rebutan seed).
+-- Daftar seed yang dimiliki diambil dari world.backpackNow() (isi tas asli), bukan dengan
+-- menyisir seluruh ItemDB, supaya ringan dan selalu sesuai apa yang benar-benar dipunya.
+----------------------------------------------------------------------
+local SeedDrop = { on = false, token = 0, status = "Mati", dropped = 0 }
+local SEED_BLOCK_MAX = 10
+
+local function SeedBlockList()
+    local list = {}
+    if type(cfg.seedBlock) == "table" then
+        for _, id in ipairs(cfg.seedBlock) do
+            if type(id) == "number" then
+                table.insert(list, id)
+            end
+        end
+    end
+    return list
+end
+
+local function SeedBlockSet()
+    local set = {}
+    for _, id in ipairs(SeedBlockList()) do
+        set[id] = true
+    end
+    return set
+end
+
+SeedDrop.BlockList = SeedBlockList
+SeedDrop.IsBlocked = function(id)
+    return SeedBlockSet()[id] == true
+end
+SeedDrop.ToggleBlock = function(id)
+    local list, found, out = SeedBlockList(), false, {}
+    for _, value in ipairs(list) do
+        if value == id then
+            found = true
+        else
+            table.insert(out, value)
+        end
+    end
+    if not found then
+        if #out >= SEED_BLOCK_MAX then
+            Notify(string.format("Maksimal %d seed yang bisa diblokir. Hapus salah satu dulu.", SEED_BLOCK_MAX))
+            return false, false
+        end
+        table.insert(out, id)
+    end
+    cfg.seedBlock = out
+    SaveConfig()
+    return true, not found
+end
+SeedDrop.ClearBlock = function()
+    cfg.seedBlock = {}
+    SaveConfig()
+end
+
+-- seed yang sedang dipakai Auto Dirt Farm (kalau fiturnya aktif) ikut dilindungi otomatis
+local function SeedProtected(id, blockSet)
+    if blockSet[id] then
+        return true
+    end
+    if Dirt.on and type(Dirt.SeedId) == "function" then
+        local ok, seedId = pcall(Dirt.SeedId)
+        if ok and seedId == id then
+            return true
+        end
+    end
+    return false
+end
+
+-- daftar seed yang DIMILIKI sekarang (dari backpackNow, bukan menyisir seluruh ItemDB)
+local function OwnedSeeds()
+    local world = FindWorld()
+    if not world or type(rawget(world, "backpackNow")) ~= "function" then
+        return nil, "Inventory game tidak ditemukan (executor perlu getgc)"
+    end
+    local ok, bag = pcall(world.backpackNow)
+    if not ok or type(bag) ~= "table" then
+        return nil, "Isi tas tidak terbaca"
+    end
+    local db = GetItemDB()
+    if not db then
+        return nil, "ItemDB tidak ditemukan"
+    end
+    local blockSet = SeedBlockSet()
+    local list = {}
+    for _, slot in pairs(bag) do
+        if type(slot) == "table" then
+            local id = slot[1] or slot.id
+            local count = slot[2] or slot.n or 0
+            local def = type(id) == "number" and db[id]
+            if def and def.kind == "seed" and count > 0 and not SeedProtected(id, blockSet) then
+                table.insert(list, { id = id, name = (type(def.name) == "string" and def.name) or ("Item " .. id), count = count })
+            end
+        end
+    end
+    return list
+end
+SeedDrop.OwnedSeeds = OwnedSeeds
+
+local function SeedDropLoop(token)
+    local function alive()
+        return SeedDrop.on and SeedDrop.token == token
+    end
+    while alive() do
+        if CurrentWorldName() == "" then
+            SeedDrop.status = "Belum masuk world"
+            task.wait(1)
+        else
+            local inv = FindInventory()
+            if not inv or type(inv.onDrop) ~= "function" then
+                SeedDrop.status = "Inventory game tidak ditemukan"
+                task.wait(1)
+            else
+                local okCan, canDrop = pcall(inv.canDrop)
+                if okCan and canDrop == false then
+                    SeedDrop.status = "Tidak bisa drop di posisi ini"
+                    task.wait(1)
+                else
+                    local list, why = OwnedSeeds()
+                    if not list then
+                        SeedDrop.status = why or "Gagal membaca seed"
+                        task.wait(1)
+                    elseif #list == 0 then
+                        SeedDrop.status = "Menunggu seed baru"
+                        task.wait(0.8)
+                    else
+                        for _, seed in ipairs(list) do
+                            if not alive() then
+                                break
+                            end
+                            while dropBusy and alive() do
+                                task.wait(0.1)
+                            end
+                            if alive() then
+                                dropBusy = true
+                                SeedDrop.status = "Drop " .. seed.name
+                                local remaining = seed.count
+                                while remaining > 0 and alive() do
+                                    local wait = 0.34 - (os.clock() - lastDropAt)
+                                    if wait > 0 then
+                                        task.wait(wait)
+                                    end
+                                    local n = math.min(remaining, STACK_MAX)
+                                    lastDropAt = os.clock()
+                                    local ok = pcall(inv.onDrop, seed.id, n)
+                                    if not ok then
+                                        break
+                                    end
+                                    remaining -= n
+                                    SeedDrop.dropped += n
+                                end
+                                dropBusy = false
+                                task.wait(0.15)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    SeedDrop.status = "Mati"
+end
+
+function SeedDrop.Start()
+    if SeedDrop.on then
+        return true
+    end
+    if CurrentWorldName() == "" then
+        Notify("Kamu belum berada di dalam world.")
+        return false
+    end
+    SeedDrop.on = true
+    SeedDrop.token += 1
+    SeedDrop.dropped = 0
+    SeedDrop.status = "Mulai"
+    task.spawn(SeedDropLoop, SeedDrop.token)
+    Notify("Auto Drop Seed All aktif: semua seed akan terus di-drop selama fitur ini nyala.")
+    return true
+end
+
+function SeedDrop.Stop(reason)
+    local was = SeedDrop.on
+    SeedDrop.on = false
+    SeedDrop.token += 1
+    SeedDrop.status = reason or "Mati"
+    if was and reason then
+        Notify("Auto Drop Seed All: " .. reason)
+    end
+    return was
+end
+
+
+----------------------------------------------------------------------
+-- FAST COLLECT
+-- Fitur umum, TERPISAH dari Auto Farm: terus memantau SEMUA drop yang ada di world
+-- (tidak dibatasi area/grid tertentu), dan mengambilnya secepat mungkin.
+--   1) Tiap drop dicoba diambil LANGSUNG lewat sistem collect asli game
+--      (world.takeDrop/FarmTakeDirect), TANPA jalan sama sekali -- kalau drop-nya
+--      muncul dekat kita (misalnya block yang baru pecah di sebelah kita), langsung
+--      kepickup saat itu juga, sesuai permintaan "block ke drop bener-bener langsung collect".
+--   2) Drop yang gagal diambil langsung (karena posisi jauh, ditolak server) dikumpulkan,
+--      lalu TILE yang PALING DEKAT dan ADA JALURNYA (bisa dijangkau lewat tile yang bisa
+--      dilewati) dipilih duluan; karakter jalan ke sana secepat kecepatan jalan game, lalu
+--      langsung coba ambil lagi di tempat (bukan menunggu pasif).
+--   3) Tile yang tidak ada jalurnya (terhalang) dilewati sementara (~15 detik), dicoba lagi
+--      nanti kalau-kalau jalurnya sudah terbuka.
+-- Catatan: mengambil SEMUA drop yang ada di world (bukan cuma milik sendiri), dan saling
+-- menghentikan dengan Auto Farm / Auto Dirt Farm / T&D (satu-satu gerak supaya tidak rebutan).
+----------------------------------------------------------------------
+local function FastValidDrop(drop)
+    return type(drop) == "table" and type(drop.x) == "number" and type(drop.y) == "number"
+        and not drop.pending and not drop.display and not Farm.ignore[drop]
+        and not (cfg.fastSkipGems and drop.id == 112)
+end
+
+local function FastCollectLoop(token)
+    local function alive()
+        return FastCollect.on and FastCollect.token == token
+    end
+    local unreachable = {} -- [tileKey] = waktu sampai kapan dilewati dulu
+    while alive() do
+        local world = FindWorld()
+        if not InWorld(world) then
+            FastCollect.status = "Belum masuk world"
+            task.wait(0.5)
+        else
+            local okList, list = pcall(world.dropList)
+            if not okList or type(list) ~= "table" then
+                FastCollect.status = "Daftar drop tidak terbaca"
+                task.wait(0.5)
+            else
+                local now = os.clock()
+
+                -- 1) coba ambil LANGSUNG dulu semua drop yang valid, tanpa jalan sama sekali
+                local remaining = {}
+                for _, drop in ipairs(list) do
+                    if alive() and FastValidDrop(drop) and not FarmBagFull(drop) then
+                        if FarmTakeDirect(world, drop) > 0 then
+                            FastCollect.picked += 1
+                        else
+                            table.insert(remaining, drop)
+                        end
+                    end
+                end
+
+                if not alive() then
+                    break
+                elseif #remaining == 0 then
+                    FastCollect.status = "Menunggu drop"
+                    task.wait(0.1)
+                else
+                    -- 2) kelompokkan sisanya per tile, urut dari yang PALING DEKAT
+                    local cx, cy = GetTile()
+                    if not cx then
+                        FastCollect.status = "Posisi tidak terbaca"
+                        task.wait(0.3)
+                    else
+                        local stops = {}
+                        for _, drop in ipairs(remaining) do
+                            local tx, ty = FarmDropTile(drop)
+                            local key = ty * world.w + tx
+                            if (unreachable[key] or 0) < now and not stops[key] then
+                                stops[key] = {
+                                    x = tx, y = ty, key = key,
+                                    dist = math.abs(tx - cx) + math.abs(ty - cy),
+                                }
+                            end
+                        end
+                        local ordered = {}
+                        for _, stop in pairs(stops) do
+                            table.insert(ordered, stop)
+                        end
+                        table.sort(ordered, function(a, b)
+                            return a.dist < b.dist
+                        end)
+
+                        local reached = false
+                        for _, stop in ipairs(ordered) do
+                            if not alive() then
+                                break
+                            end
+                            FastCollect.status = string.format("Ke tile terdekat (%d,%d)", stop.x, stop.y)
+                            if FarmWalkTo(world, stop.x, stop.y, alive) then
+                                reached = true
+                                -- sampai: langsung coba ambil semua drop di tile ini
+                                local okCur, current = pcall(world.dropList)
+                                if okCur and type(current) == "table" then
+                                    for _, drop in ipairs(current) do
+                                        if FastValidDrop(drop) and not FarmBagFull(drop) then
+                                            local tx, ty = FarmDropTile(drop)
+                                            if tx == stop.x and ty == stop.y then
+                                                if FarmTakeDirect(world, drop) > 0 then
+                                                    FastCollect.picked += 1
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                                break -- putaran berikutnya scan ulang drop list dari awal
+                            else
+                                unreachable[stop.key] = now + 15
+                            end
+                        end
+                        if not reached then
+                            FastCollect.status = "Tidak ada tile terjangkau, menunggu..."
+                            task.wait(0.4)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    FastCollect.status = "Mati"
+end
+
+function FastCollect.Stop(reason)
+    local was = FastCollect.on
+    FastCollect.on = false
+    FastCollect.token += 1
+    FastCollect.status = reason or "Mati"
+    if was and reason then
+        Notify("Fast Collect: " .. reason)
+    end
+    return was
+end
+
+function FastCollect.Start()
+    if FastCollect.on then
+        return true
+    end
+    local world = FindWorld()
+    if not InWorld(world) then
+        Notify("Belum masuk world.")
+        return false
+    end
+    if not GetGridState() then
+        Notify("Posisi pemain tidak terbaca. " .. Diag())
+        return false
+    end
+    if Farm.on then
+        Farm.Stop("Fast Collect dinyalakan")
+    end
+    if Dirt.on then
+        Dirt.Stop("Fast Collect dinyalakan")
+    end
+    if TD.on then
+        TD.Stop("Fast Collect dinyalakan")
+    end
+    FastCollect.on = true
+    FastCollect.token += 1
+    FastCollect.picked = 0
+    FastCollect.status = "Mulai"
+    local token = FastCollect.token
+    task.spawn(FastCollectLoop, token)
+    Notify("Fast Collect aktif.")
+    return true
 end
 
 ----------------------------------------------------------------------
@@ -4478,6 +5269,9 @@ do
         if Dirt.on then
             Dirt.Stop("T&D dinyalakan")
         end
+        if FastCollect.on then
+            FastCollect.Stop("T&D dinyalakan")
+        end
         TD.stats = { picked = 0, dropped = 0, tiles = 0 }
         TD.token += 1
         local token = TD.token
@@ -4829,6 +5623,99 @@ local function BuildDropPage(page)
     end, C.ok)
     AddLabel(page, "Command: " .. cfg.prefix .. "cd <jumlah> [lock]  |  " .. cfg.prefix .. "cdset <lock>  |  "
         .. cfg.prefix .. "cdid <lock> <id>\nNama lock: wl, dl, bgl, small, big, huge")
+
+    AddSection(page, "Auto Drop Seed All")
+    AddToggle(page, "Auto Drop Seed All", function() return SeedDrop.on end, function(on)
+        if on then
+            SeedDrop.Start()
+        else
+            SeedDrop.Stop("Dimatikan")
+        end
+    end)
+    AddLabel(page, "Selama aktif, SEMUA seed di inventory terus di-drop, kecuali seed yang diblokir di "
+        .. "bawah ini (maks 10) atau seed yang sedang dipakai Auto Dirt Farm untuk tanam ulang.", C.mute, 10)
+    local seedStatus = AddLabel(page, "", C.text, 10)
+    local function PaintSeedStatus()
+        seedStatus.Text = string.format("Status: %s | Total ter-drop: %d", SeedDrop.status, SeedDrop.dropped)
+    end
+    PaintSeedStatus()
+    table.insert(ui.refreshers, PaintSeedStatus)
+
+    AddSection(page, "Seed yang DIBLOKIR (tidak ikut di-drop, maks 10)")
+    local blockedLabel = AddLabel(page, "", C.text, 10)
+    local blockedBox = MakeBox(page)
+    local PaintBlocked
+    PaintBlocked = function()
+        ClearBox(blockedBox)
+        local list = SeedDrop.BlockList()
+        blockedLabel.Text = string.format("%d / %d seed diblokir.", #list, 10)
+        if #list == 0 then
+            AddLabel(blockedBox, "Belum ada seed yang diblokir.", C.mute, 10)
+            return
+        end
+        for _, id in ipairs(list) do
+            AddButton(blockedBox, string.format("[x] %s  (id %s)", tostring(ItemName(id) or ("Item " .. id)), tostring(id)), function()
+                SeedDrop.ToggleBlock(id)
+                PaintBlocked()
+            end, C.cardOn)
+        end
+    end
+    PaintBlocked()
+    AddButton(page, "Kosongkan seed yang diblokir", function()
+        SeedDrop.ClearBlock()
+        PaintBlocked()
+    end)
+
+    AddSection(page, "Cari seed untuk diblokir")
+    local seedResults = MakeBox(page)
+    local function PaintSeedResults(query)
+        ClearBox(seedResults)
+        query = Trim(query or "")
+        if query == "" then
+            AddLabel(seedResults, "Ketik nama seed di kolom bawah untuk mencari.", C.mute, 10)
+            return
+        end
+        local db = GetItemDB()
+        local found = {}
+        if db then
+            local want = query:lower()
+            local wantId = tonumber(query)
+            for id, def in pairs(db) do
+                if type(id) == "number" and type(def) == "table" and def.kind == "seed" and type(def.name) == "string" then
+                    local lower = def.name:lower()
+                    if id == wantId or lower:find(want, 1, true) then
+                        table.insert(found, { id = id, name = def.name })
+                    end
+                end
+            end
+        end
+        table.sort(found, function(a, b)
+            return a.name < b.name
+        end)
+        if #found == 0 then
+            AddLabel(seedResults, "Seed tidak ditemukan: " .. query, C.mute, 10)
+            return
+        end
+        for index = 1, math.min(#found, 25) do
+            local item = found[index]
+            local blocked = SeedDrop.IsBlocked(item.id)
+            AddButton(seedResults, string.format("%s %s  (id %d)", blocked and "[x]" or "[ ]", item.name, item.id), function()
+                local okAdd, added = SeedDrop.ToggleBlock(item.id)
+                if okAdd then
+                    Notify((added and "Diblokir: " or "Dibuka lagi: ") .. item.name)
+                end
+                PaintSeedResults(query)
+                PaintBlocked()
+            end, blocked and C.cardOn or C.card)
+        end
+    end
+    PaintSeedResults("")
+    AddInput(page, "Cari seed (nama / ID)", "", "dirt seed", function(text, box2)
+        PaintSeedResults(text)
+    end)
+
+    AddLabel(page, "Command: " .. cfg.prefix .. "seeddrop [on|off]  |  " .. cfg.prefix .. "seedblock <nama|id>  |  "
+        .. cfg.prefix .. "seedblock clear")
 end
 
 -- Halaman: Profil -----------------------------------------------------
@@ -4998,6 +5885,28 @@ local function BuildMovePage(page)
     AddLabel(page, "Click TP: klik tile tujuan. Noclip = mode ghost game: terbang tembus block "
         .. "(kiri/kanan, lompat = naik). Saat Noclip aktif ada tombol Turun melayang di layar: tahan untuk turun.")
 
+    AddSection(page, "Fast Collect")
+    AddToggle(page, "Fast Collect", function() return FastCollect.on end, function(on)
+        if on then
+            FastCollect.Start()
+        else
+            FastCollect.Stop("Dimatikan")
+        end
+    end)
+    AddToggle(page, "Jangan ambil gems", function() return cfg.fastSkipGems end, function(on)
+        cfg.fastSkipGems = on
+        SaveConfig()
+    end)
+    AddLabel(page, "Terus mencari SEMUA drop di world (tidak dibatasi area), ambil langsung kalau "
+        .. "sudah dekat, atau jalan ke tile terdekat yang bisa dijangkau lalu langsung ambil di sana. "
+        .. "Mematikan / dimatikan otomatis oleh Auto Farm, Auto Dirt Farm, dan T&D (gerak gantian).")
+    local fastStatus = AddLabel(page, "", C.text, 10)
+    local function PaintFastStatus()
+        fastStatus.Text = string.format("Status: %s | Total diambil: %d", FastCollect.status, FastCollect.picked)
+    end
+    PaintFastStatus()
+    table.insert(ui.refreshers, PaintFastStatus)
+
     AddSection(page, "Aman")
     AddToggle(page, "God mode (anti mental/mati/lava/spike)", function() return godOn end, function(on)
         if on then
@@ -5142,11 +6051,23 @@ local function BuildFarmPage(page)
         cfg.farmCollect = on
         SaveConfig()
     end)
+    AddToggle(page, "Jangan ambil gems (hanya block/seed)", function() return cfg.farmSkipGems end, function(on)
+        cfg.farmSkipGems = on
+        SaveConfig()
+    end)
     AddToggle(page, "Mode serentak (semua tile sekaligus)", function() return cfg.farmBatch end, function(on)
         cfg.farmBatch = on
         SaveConfig()
     end)
     AddLabel(page, "ON: place ke semua tile sekaligus dan break semua tile bersamaan tiap putaran. OFF: satu per satu (mode lama).")
+    AddToggle(page, "Auto Farm Magplant (place dari MAGPLANT lewat Remote)", function() return cfg.farmMag end, function(on)
+        cfg.farmMag = on; SaveConfig(); pcall(FarmMagResolve, FindWorld())
+    end)
+    local magLabel = AddLabel(page, Farm.magStatus, C.text, 11)
+    local function PaintMag() magLabel.Text = Farm.magStatus end
+    table.insert(ui.refreshers, PaintMag)
+    task.spawn(function() while magLabel.Parent do task.wait(0.5); if page.Visible then pcall(function() if not Farm.on then FarmMagResolve(FindWorld()) end; PaintMag() end) end end end)
+    AddLabel(page, "Cara pakai: isi MAGPLANT 5000, wrench lalu Get Remote sampai Remote (5640) ada di inventory, pilih tile hijau, nyalakan toggle ini + Auto Farm. Remote/MAGPLANT tidak pernah di-place/punch/drop.")
     AddInput(page, "Delay hit/place (detik)", cfg.farmDelay, "0.22", function(text, box)
         local value = tonumber(text)
         if not value then
@@ -6167,6 +7088,65 @@ local function BuildTDPage(page)
         .. cfg.prefix .. "tditem <nama/id>")
 end
 
+-- Halaman: Boss (info baca-saja) ----------------------------------------
+local function BuildBossPage(page)
+    AddSection(page, "Info Boss (baca-saja)")
+    AddLabel(page, "Panel hub sendiri, bukan EditBossUI game. Isinya cuma data yang server kirim "
+        .. "ke lu sebagai player: event BossSync, BossNoBuild, nama world. Reward baru kebaca "
+        .. "setelah satu pertarungan selesai, karena server baru ngirim result saat itu. "
+        .. "Id item di result diterjemahkan otomatis jadi nama item (bertanda ?).", C.mute, 10)
+    local status = AddLabel(page, "", C.text, 11)
+    local hookLabel = AddLabel(page, "", C.mute, 10)
+    AddSection(page, "Hasil terakhir")
+    local resultLabel = AddLabel(page, "", C.text, 10)
+    AddSection(page, "Catatan BossSync (terbaru di atas, maks 50)")
+    local box = MakeBox(page)
+    local function Paint()
+        local world = CurrentWorldName()
+        status.Text = "World: " .. (world ~= "" and world or "(belum masuk world)")
+            .. "   |   BossNoBuild: " .. (Boss.noBuild == nil and "belum kebaca"
+                or (Boss.noBuild and "AKTIF (boss jalan, build dilarang)" or "mati"))
+        hookLabel.Text = "Hook: " .. Boss.hook .. "   |   Event tercatat: " .. #Boss.log
+        resultLabel.Text = Boss.lastResult
+            and ("[" .. Boss.lastResult.time .. "] " .. Boss.lastResult.world .. ": " .. Boss.lastResult.text)
+            or "Belum ada result. Selesaikan satu pertarungan boss manual dulu, reward-nya muncul di sini."
+        ClearBox(box)
+        if #Boss.log == 0 then
+            AddLabel(box, "Belum ada data boss — masuk world boss / selesaikan satu pertarungan dulu.", C.mute, 11)
+        else
+            for _, entry in ipairs(Boss.log) do
+                AddLabel(box, "[" .. entry.time .. "] " .. entry.kind .. " @ " .. entry.world
+                    .. "\n" .. entry.text, C.text, 10)
+            end
+        end
+    end
+    Boss.onUpdate = Paint
+    AddButton(page, "Salin semua catatan boss", function()
+        if #Boss.log == 0 then
+            Notify("Belum ada catatan boss buat disalin.")
+            return
+        end
+        local lines = {}
+        for _, entry in ipairs(Boss.log) do
+            table.insert(lines, "[" .. entry.time .. "] " .. entry.kind .. " @ " .. entry.world .. " " .. entry.text)
+        end
+        if setclipboard then
+            local ok = pcall(setclipboard, table.concat(lines, "\n"))
+            Notify(ok and ("Catatan boss disalin (" .. #lines .. " event).") or "Salin gagal, executor nolak setclipboard.")
+        else
+            Notify("Executor ini tidak punya setclipboard.")
+        end
+    end)
+    AddButton(page, "Bersihkan catatan boss", function()
+        Boss.log = {}
+        Boss.lastResult = nil
+        Paint()
+    end)
+    AddLabel(page, "Command: " .. cfg.prefix .. "boss buat buka tab ini, " .. cfg.prefix .. "boss clear buat bersihkan.", C.mute, 10)
+    Paint()
+    table.insert(ui.refreshers, Paint)
+end
+
 local TABS = {
     { id = "move", label = "Fitur", build = BuildMovePage },
     { id = "farm", label = "Farm", build = BuildFarmPage },
@@ -6176,6 +7156,7 @@ local TABS = {
     { id = "identity", label = "Nama", build = BuildIdentityPage },
     { id = "drop", label = "Drop", build = BuildDropPage },
     { id = "profile", label = "Info", build = BuildProfilePage },
+    { id = "boss", label = "Boss", build = BuildBossPage },
     { id = "log", label = "Log", build = BuildLogPage },
     { id = "setting", label = "Setting", build = BuildSettingsPage },
 }
@@ -6501,6 +7482,69 @@ local function HandleMessage(text)
         SetClickTp(WantedState(args[1], cfg.clickTp))
         return true
 
+    elseif command == "seeddrop" or command == "sdall" then
+        if WantedState(args[1], SeedDrop.on) then
+            SeedDrop.Start()
+        else
+            SeedDrop.Stop("Dimatikan")
+        end
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
+    elseif command == "seedblock" then
+        local query = Trim(rest)
+        if query:lower() == "clear" or query:lower() == "hapus" then
+            SeedDrop.ClearBlock()
+            Notify("Seed yang diblokir dikosongkan.")
+        elseif query == "" then
+            local list = SeedDrop.BlockList()
+            if #list == 0 then
+                Notify("Belum ada seed yang diblokir.")
+            else
+                local names = {}
+                for _, id in ipairs(list) do
+                    table.insert(names, tostring(ItemName(id) or id))
+                end
+                Notify("Seed diblokir: " .. table.concat(names, ", "))
+            end
+        else
+            local db = GetItemDB()
+            local id = tonumber(query)
+            if not id and db then
+                local want = query:lower()
+                local partialId, partialLen = nil, math.huge
+                for itemId, def in pairs(db) do
+                    if type(itemId) == "number" and type(def) == "table" and def.kind == "seed"
+                        and type(def.name) == "string" then
+                        local lower = def.name:lower()
+                        if lower == want then
+                            id = itemId
+                            break
+                        end
+                        if lower:find(want, 1, true) and #lower < partialLen then
+                            partialId, partialLen = itemId, #lower
+                        end
+                    end
+                end
+                id = id or partialId
+            end
+            local def = id and db and db[id]
+            if id and type(def) == "table" and def.kind == "seed" then
+                local okAdd, added = SeedDrop.ToggleBlock(id)
+                if okAdd then
+                    Notify((added and "Diblokir: " or "Dibuka lagi: ") .. tostring(ItemName(id) or id))
+                end
+            else
+                Notify("Seed tidak ditemukan: " .. query)
+            end
+        end
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
     elseif command == "noclip" or command == "nc" or command == "ghost" then
         if WantedState(args[1], Noclip.on) then
             Noclip.Start()
@@ -6666,6 +7710,12 @@ local function HandleMessage(text)
         end
         return true
 
+    elseif command == "afmag" or command == "magfarm" then
+        cfg.farmMag = args[1]==nil and not cfg.farmMag or WantedState(args[1], cfg.farmMag)
+        SaveConfig(); pcall(FarmMagResolve, FindWorld())
+        Notify("Auto Farm Magplant: " .. (cfg.farmMag and "ON. " or "OFF. ") .. Farm.magStatus)
+        for _, refresh in ipairs(ui.refreshers) do pcall(refresh) end
+        return true
     elseif command == "afdelay" then
         local value = tonumber(args[1])
         if value then
@@ -6674,6 +7724,37 @@ local function HandleMessage(text)
             Notify("Delay Auto Farm: " .. cfg.farmDelay .. " detik")
         else
             Notify("Pakai: " .. prefix .. "afdelay <detik> (hit minimal 0.22, place minimal 0.2)")
+        end
+        return true
+
+    elseif command == "fastcollect" or command == "fc" then
+        if WantedState(args[1], FastCollect.on) then
+            FastCollect.Start()
+        else
+            FastCollect.Stop("Dimatikan")
+        end
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
+    elseif command == "fcgems" then
+        cfg.fastSkipGems = WantedState(args[1], cfg.fastSkipGems)
+        SaveConfig()
+        Notify(cfg.fastSkipGems and "Fast Collect: gems TIDAK ikut diambil."
+            or "Fast Collect: gems ikut diambil.")
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
+        end
+        return true
+
+    elseif command == "afgems" then
+        cfg.farmSkipGems = WantedState(args[1], cfg.farmSkipGems)
+        SaveConfig()
+        Notify(cfg.farmSkipGems and "Auto Farm: gems TIDAK ikut diambil (hanya block/seed)."
+            or "Auto Farm: gems ikut diambil seperti biasa.")
+        for _, refresh in ipairs(ui.refreshers) do
+            pcall(refresh)
         end
         return true
 
@@ -6855,6 +7936,15 @@ local function HandleMessage(text)
         end
         return true
 
+    elseif command == "boss" then
+        if args[1] and args[1]:lower() == "clear" then
+            Boss.log = {}
+            Boss.lastResult = nil
+            Notify("Catatan boss dibersihkan.")
+        end
+        OpenWindow("boss")
+        return true
+
     elseif command == "vi" or command == "visual" then
         OpenWindow("visual")
         return true
@@ -6953,7 +8043,7 @@ task.spawn(function()
 end)
 
 if FindInventory() or InWorld(FindWorld()) then
-    Notify("PeexHubs | GrowLock v0.27 aktif. Ketik " .. cfg.prefix .. "gt atau tekan tombol GT.")
+    Notify("PeexHubs | GrowLock v0.34 aktif. Ketik " .. cfg.prefix .. "gt atau tekan tombol GT.")
 else
     Notify("Aktif. Belum masuk world / inventory belum terbaca; ketik " .. cfg.prefix .. "gstatus untuk cek.")
 end
