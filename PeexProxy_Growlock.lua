@@ -1,5 +1,8 @@
 --[[
-  PeexProxy | Growlock v0.13 (untuk build Growlock.lua)
+  PeexProxy | Growlock v0.13.1 (untuk build Growlock.lua)
+  v0.13.1 (2026-12-24): command drop lock baru /sl [jumlah] Small Lock,
+  /bl [jumlah] Big Lock, /hl [jumlah] Huge Lock (pola sama /wd /dd /bg:
+  kosong = 1, 'all' = semua), plus tombolnya di tab Fitur.
   v0.13 (2026-12-24): basis v0.12.1 (daftar Asset nama-saja ala PeexHubs,
   fix refresh tile, guard versi). Pencarian Asset item asal + target
   diperkeras: fallback bentuk ItemDB, status diagnostik lengkap, coba
@@ -38,6 +41,7 @@
          Menang / kalah tidak ditampilkan. /wheeltest = tes tampilan pesan,
          /wheelinfo = daftar item wheel, /wheelrules = aturan, /wheelreal|/wheelfake <id>.
    /gems [on|off] /bjinfo /gstatus /log /gt
+   Drop lock cepat   /wd /dd /bg /sl /bl /hl [jumlah|all]   /daw = semua WL + DL + BGL
    Wrench Mode  Klik/tap pemain lain pakai tool Wrench -> otomatis Pull / Kick / Ban
          sesuai yang di-set, tanpa buka panel player dulu. Server tetap yang
          memutuskan (perlu role Owner/Access/Staff di world itu).
@@ -55,7 +59,7 @@
 ]]
 
 local genv = (getgenv and getgenv()) or _G
-local PP_VERSION = "v0.13"
+local PP_VERSION = "v0.13.1"
 if genv.PeexProxyLoaded then
   if genv.PeexProxyVersion == PP_VERSION then
     print("[PeexProxy Growlock] " .. PP_VERSION .. " sudah dimuat di sesi ini. Membuka GUI yang sudah ada (kalau tidak kelihatan, REJOIN lalu jalankan lagi).")
@@ -111,6 +115,17 @@ local LOCKS = {
 -- UPDATE LOG
 ----------------------------------------------------------------------
 local UPDATE_LOG = {
+  {
+    version = "v0.13.1",
+    date = "2026-12-24",
+    notes = {
+      "Command drop lock baru: /sl [jumlah] Small Lock, /bl [jumlah] Big Lock, "
+        .. "/hl [jumlah] Huge Lock. Pola sama persis /wd /dd /bg: jumlah kosong = 1, "
+        .. "'all' = semua yang dimiliki, ID dicari dari ItemDB by name, hasil/gagal "
+        .. "ditampilkan notifikasi. Tombolnya juga ada di tab Fitur. /daw tetap "
+        .. "hanya WL + DL + BGL.",
+    },
+  },
   {
     version = "v0.13",
     date = "2026-12-24",
@@ -2028,6 +2043,7 @@ end
 ----------------------------------------------------------------------
 -- DROP LOCK CEPAT
 --   /wd [jumlah]  World Lock     /dd [jumlah]  Diamond Lock     /bg [jumlah]  Blue Gem Lock
+--   /sl [jumlah]  Small Lock     /bl [jumlah]  Big Lock         /hl [jumlah]  Huge Lock
 --   /daw          semua WL + DL + BGL yang ada (Small / Big / Huge Lock tidak ikut)
 -- Jumlah kosong = 1, "all" = semua yang dimiliki. Memakai inventory.onDrop milik game.
 ----------------------------------------------------------------------
@@ -2063,7 +2079,7 @@ local function DropLockCommand(key, amountArg)
     amount = math.floor(tonumber(word) or 0)
   end
   if amount < 1 then
-    Notify(string.format("Jumlah tidak valid. Pakai: %s%s <jumlah|all>", cfg.prefix, ({ wl = "wd", dl = "dd", bgl = "bg" })[key] or key))
+    Notify(string.format("Jumlah tidak valid. Pakai: %s%s <jumlah|all>", cfg.prefix, ({ wl = "wd", dl = "dd", bgl = "bg", small = "sl", big = "bl", huge = "hl" })[key] or key))
     return
   end
   if have and amount > have then
@@ -4403,8 +4419,8 @@ local function BuildBJPage(page)
   AddLabel(page, "Tersimpan otomatis tiap kamu mengubah Pos1-2, pajak, atau nilai lock. "
     .. "Saat script dijalankan ulang dan kamu masuk world yang sama, semuanya dimuat sendiri.", C.mute, 10)
 
-  AddLabel(page, string.format("Command: %ssettax 10%%  %spos1  %spos2  %sw1  %sw2  %sbjreset  %sgems  %sbet  %slockval  %ssimpan  %smuat  %swd  %sdd  %sbg  %sdaw",
-    cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix), C.mute, 10)
+  AddLabel(page, string.format("Command: %ssettax 10%%  %spos1  %spos2  %sw1  %sw2  %sbjreset  %sgems  %sbet  %slockval  %ssimpan  %smuat  %swd  %sdd  %sbg  %ssl  %sbl  %shl  %sdaw",
+    cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix, cfg.prefix), C.mute, 10)
 
   task.spawn(function()
     while page.Parent do
@@ -4442,6 +4458,15 @@ local function BuildFeaturePage(page)
   end, C.accent)
   AddButton(page, "Drop Blue Gem Lock  (/bg)", function()
     DropLockCommand("bgl", dropAmount)
+  end, C.accent)
+  AddButton(page, "Drop Small Lock  (/sl)", function()
+    DropLockCommand("small", dropAmount)
+  end, C.accent)
+  AddButton(page, "Drop Big Lock  (/bl)", function()
+    DropLockCommand("big", dropAmount)
+  end, C.accent)
+  AddButton(page, "Drop Huge Lock  (/hl)", function()
+    DropLockCommand("huge", dropAmount)
   end, C.accent)
   AddButton(page, "Drop semua WL + DL + BGL  (/daw)", function()
     DropAllLocks()
@@ -5315,6 +5340,18 @@ local function HandleMessage(text)
 
   elseif command == "bg" then
     DropLockCommand("bgl", args[1])
+    return true
+
+  elseif command == "sl" then
+    DropLockCommand("small", args[1])
+    return true
+
+  elseif command == "bl" then
+    DropLockCommand("big", args[1])
+    return true
+
+  elseif command == "hl" then
+    DropLockCommand("huge", args[1])
     return true
 
   elseif command == "daw" then
